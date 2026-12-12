@@ -1,6 +1,21 @@
-// World-space offsets for screen edges at 1/6 and 4/5 of the viewport width.
-export function horizontalCameraEdges(halfWidth) {
-  return { left: halfWidth * 2 / 3, right: halfWidth * 3 / 5 }
+// A return throw mirrors the normal framing. Leave 8% of the screen beyond
+// the cup, widening the view only when the normal lens cannot fit both ends.
+const stanceOffset = 2 / 3
+const leadingEdge = 3 / 5
+export function shotHalfWidth(normal, ball, hole, reach) {
+  const distance = Math.abs(ball - hole)
+  // Fit the last 20 m from either side. A longer approach keeps the usual
+  // view so distant throws don't shrink the player to fit the entire course.
+  if (ball < hole && distance > 20) return normal
+  const margin = Math.max(normal * 0.16, ball <= hole ? 1.35 : 0.85)
+  const span = distance + reach
+  return Math.max(normal, span / (1 + stanceOffset - 0.16), (span + margin) / (1 + stanceOffset))
+}
+
+export function horizontalCameraEdges(halfWidth, direction = 1) {
+  const behind = halfWidth * stanceOffset
+  const ahead = halfWidth * leadingEdge
+  return direction > 0 ? { left: behind, right: ahead } : { left: ahead, right: behind }
 }
 
 export function followDeadzone(center, target, halfZone, right = halfZone) {

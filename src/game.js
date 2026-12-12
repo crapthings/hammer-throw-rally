@@ -1,8 +1,9 @@
 import { chargePower } from './charge.js'
 import { createObstacles, moveAircraft, moveBirds, sweep } from './obstacles.js'
-import { COURSE, PIT_CLIMB_SECONDS, PIT_ASCENT_START, RESCUE_CATCH_SECONDS, TRAMPOLINE_HEIGHT } from './course.js'
+import { COURSE, TRAIL_SECONDS, PIT_CLIMB_SECONDS, PIT_ASCENT_START, RESCUE_CATCH_SECONDS, TRAMPOLINE_HEIGHT } from './course.js'
 
 const { start: TEE, hole: HOLE, length: LENGTH, radius: RADIUS } = COURSE
+const FINISH_SECONDS = 2.25
 const GROUND = 0
 const GRAVITY = 24
 const EDGE = 2.6
@@ -45,6 +46,9 @@ function forecast(x, angle, power, sweet, trampolines) {
 
 export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = () => {}, onBirdHit = () => {}) {
   let frame
+  let paused = false
+  let finishTime = 0
+  let status
   let previous
   let accumulator = 0
   let previousFlightPose
@@ -81,10 +85,18 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
   function publish() {
     const shot = shotSettings()
     preview = phase === 'charging' ? forecast(x, shot.angle, shot.power, sweet, obstacles.trampolines) : null
-    onChange({ phase, slowMotion: Boolean(planeReplay), score, notice, dragged, sweet, kickAvailable: canKick(), tetherTaut, power, angle, strokes, landing: preview?.landing, position: x, height: Math.max(0, -y - RADIUS), shotDistance: Math.abs(x - origin), distance: Math.ceil(Math.abs(HOLE - x)) })
+    status = { phase, resultsReady: finishTime >= FINISH_SECONDS, slowMotion: Boolean(planeReplay), score, notice, dragged, sweet, kickAvailable: canKick(), tetherTaut, power, angle, strokes, landing: preview?.landing, position: x, height: Math.max(0, -y - RADIUS), shotDistance: Math.abs(x - origin), distance: Math.ceil(Math.abs(HOLE - x)) }
+    onChange(status)
+  }
+
+  function skipFinish() {
+    if (phase !== 'holed' || finishTime >= FINISH_SECONDS) return
+    finishTime = FINISH_SECONDS
+    publish()
   }
 
   function reset() {
+    finishTime = 0
     phase = 'ready'
     effects = []
     sounds = []
@@ -124,7 +136,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
   }
 
   function down(event) {
-    if (event.button !== 0 || phase !== 'ready' || planeReplay) return
+    if (paused || event.button !== 0 || phase !== 'ready' || planeReplay) return
     event.preventDefault()
     pointer = event.pointerId
     try {
@@ -141,6 +153,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
   }
 
   function move(event) {
+    if (paused) return
     if (hitStop > 0) {
       bufferedAim = event.clientY
       return
@@ -175,6 +188,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
     const shot = shotSettings()
     const velocity = launchVelocity(x, shot.angle, shot.power, sweet)
     if (sweet) {
+      effects.push({ kind: 'release', x, y, angle: Math.atan2(velocity.vy, velocity.vx) })
       sounds.push({ kind: 'sweetThrow' })
       announce('sweetThrow')
     }
@@ -240,6 +254,13 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
 
   function advance(dt) {
     moveAmbient(dt)
+    if (phase === 'holed') {
+      if (finishTime < FINISH_SECONDS) {
+        finishTime = Math.min(FINISH_SECONDS, finishTime + dt)
+        if (finishTime === FINISH_SECONDS) publish()
+      }
+      return
+    }
     obstacles.rescues.forEach((rescue) => {
       const previousAge = rescue.age
       rescue.age += dt
@@ -319,9 +340,10 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
         vy += GRAVITY * dt
       }
       x += vx * dt
+      while (trail.length && launchTime - trail[0].time >= TRAIL_SECONDS) trail.shift()
       trailClock += dt
       if (trailClock >= 0.045 && y < floor) {
-        trail.push([x, y])
+        trail.push({ x, y, time: launchTime, speed: Math.hypot(vx, vy) })
         if (trail.length > 16) trail.shift()
         trailClock %= 0.045
       }
@@ -457,11 +479,19 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
       const overHole = Math.abs(x - HOLE) <= 0.6 || (oldX - HOLE) * (x - HOLE) < 0
       if (y >= floor && overHole && Math.abs(vx) < 10.5 && vy < 18) {
         phase = 'holed'
+        notice = ''
+        planeReplay = null
+        sounds.push({ kind: 'victory' })
+        effects.push({ kind: 'confetti', x: HOLE, y: -0.3 })
         x = HOLE
         y = GROUND + 0.2
       } else if (y >= floor && vy >= 0) {
         rocketTime = 0
-        if (vy > 2) effects.push({ kind: 'dust', x, y: 0, speed: vy })
+        if (vy > 2) effects.push({ kind: 'landing', x, y: 0, speed: vy })
+        // Space the skid marks by distance, independent of frame rate.
+        if (vy === 0 && Math.floor(oldX / 0.32) !== Math.floor(x / 0.32)) {
+          effects.push({ kind: 'skid', x, speed: Math.abs(vx) })
+        }
         y = floor
         if (vy > 4.5) {
           sounds.push({ kind: 'bounce', speed: vy })
@@ -488,7 +518,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
     const pose = !hitStopped && phase === 'flying' ? previousFlightPose : null
     const renderX = pose ? pose.x + (x - pose.x) * blend : x
     const renderY = pose ? pose.y + (y - pose.y) * blend : y
-    tetherTaut = Boolean(draw({ x: renderX, y: renderY, phase, power, angle, origin, trail, preview, obstacles, effects, sounds, dt, cameraDt, hitStopped, hitTarget, planeReplay, time, ambientTime: elapsed, spin, spinRate, fallTime, dragged, orbitAxis, launchTime, runTime, recoveryTime, pitReturn, rocketTime, vx, vy }))
+    tetherTaut = Boolean(draw({ status, finishTime, x: renderX, y: renderY, phase, power, angle, origin, trail, preview, obstacles, effects, sounds, dt, cameraDt, hitStopped, hitTarget, planeReplay, time, ambientTime: elapsed, spin, spinRate, fallTime, dragged, orbitAxis, launchTime, runTime, recoveryTime, pitReturn, rocketTime, vx, vy }))
     effects = []
     sounds = []
   }
@@ -547,7 +577,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
   }
 
   function flightAction(event) {
-    if (event.code !== 'Space' || (!planeReplay && !canKick())) return
+    if (paused || event.code !== 'Space' || (!planeReplay && !canKick())) return
     event.preventDefault()
     if (event.repeat) return
     if (!planeReplay) {
@@ -570,7 +600,22 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
   render(0)
   frame = requestAnimationFrame(tick)
   return {
-    reset,
+    reset, skipFinish,
+    get finished() { return phase === 'holed' },
+    setPaused(value) {
+      if (paused === value) return
+      paused = value
+      if (paused) {
+        cancelAnimationFrame(frame)
+        if (phase === 'charging') {
+          cancel({ type: 'pause' })
+          render(visualTime)
+        }
+      } else {
+        previous = undefined
+        frame = requestAnimationFrame(tick)
+      }
+    },
     setFlightDebug(mode) {
       flightDebug = mode
       publish()

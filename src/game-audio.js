@@ -101,6 +101,7 @@ export function createGameAudio() {
   return {
     ready,
     resume: () => context.resume(),
+    suspend: () => context.suspend(),
     close: () => context.close(),
     setVolume(level) { volume.gain.value = level },
     stopSpin,
@@ -170,6 +171,24 @@ export function createGameAudio() {
     },
     playEventSound({ kind, speed }) {
       if (context.state !== 'running' || !volume.gain.value) return
+      if (kind === 'victory') {
+        for (const [i, frequency] of [523, 659, 784, 1047, 1319, 1568].entries()) {
+          const note = context.createOscillator()
+          const gain = context.createGain()
+          const start = context.currentTime + [0, 0.12, 0.24, 0.48, 0.94, 1.12][i]
+          const end = start + (i === 5 ? 0.68 : 0.35)
+          note.type = 'triangle'
+          note.frequency.value = frequency
+          gain.gain.setValueAtTime(0, start)
+          gain.gain.linearRampToValueAtTime(0.20, start + 0.012)
+          gain.gain.exponentialRampToValueAtTime(0.001, end)
+          note.connect(gain).connect(volume)
+          note.onended = () => { note.disconnect(); gain.disconnect() }
+          note.start(start)
+          note.stop(end)
+        }
+        return
+      }
       if (kind === 'sweetCue' || kind === 'sweetThrow' || kind === 'kick') {
         const oscillator = context.createOscillator()
         const envelope = context.createGain()

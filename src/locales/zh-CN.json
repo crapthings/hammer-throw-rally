@@ -1,4 +1,8 @@
 {
+  "close": "关闭",
+  "pause": "暂停",
+  "paused": "游戏暂停",
+  "resume": "继续游戏",
   "hole": "第一洞",
   "field": "横版铅球赛场",
   "victory": "漂亮进洞！",
@@ -49,6 +53,9 @@
   "master": "总音量",
   "effects": "音效",
   "music": "音乐",
+  "best": "最佳 · {{value}}",
+  "newRecord": "新纪录！",
+  "playAgain": "再来一局",
   "results": "{{throws}} 投 · {{score}} 分",
   "slowMotion": "慢镜头",
   "skip": "跳过",

@@ -1,4 +1,8 @@
 {
+  "close": "Close",
+  "pause": "Pause",
+  "paused": "Paused",
+  "resume": "Resume",
   "hole": "Hole 1",
   "field": "Hammer throw arena",
   "victory": "Great shot!",
@@ -49,6 +53,9 @@
   "master": "Master volume",
   "effects": "Sound effects",
   "music": "Music",
+  "best": "Best · {{value}}",
+  "newRecord": "New record!",
+  "playAgain": "Play again",
   "results": "Throws: {{throws}} · Score: {{score}}",
   "slowMotion": "Slow motion",
   "skip": "to skip",

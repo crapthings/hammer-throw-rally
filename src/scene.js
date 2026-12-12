@@ -1,8 +1,14 @@
-import { createCameraHandoff, followDeadzone, horizontalCameraEdges } from './follow-camera.js'
+import { createHud } from './hud.js'
+import { createCourseModels, createPit, createTrampoline } from './course-models.js'
+import { createHammer } from './hammer.js'
+import { createRescue } from './rescue.js'
+import { createBird, createPlane, createUfo } from './sky-models.js'
+import { createPlayer } from './player.js'
+import { createCameraHandoff, followDeadzone, horizontalCameraEdges, shotHalfWidth } from './follow-camera.js'
 import { createParticles } from './particles.js'
 import { createHeldChain } from './held-chain.js'
 import { createRagdoll, initRagdollPhysics } from './ragdoll.js'
-import { COURSE, RUN_STEP_SECONDS, PIT_CLIMB_SECONDS, PIT_ASCENT_START, RESCUE_CATCH_SECONDS, TRAMPOLINE_HEIGHT } from './course.js'
+import { COURSE, TRAIL_SECONDS, RUN_STEP_SECONDS, PIT_CLIMB_SECONDS, PIT_ASCENT_START } from './course.js'
 import { createRiverbank } from './riverbank.js'
 import { Application } from 'pixi.js'
 import { Container3D, CubeGeometry, DirectionalLight, Material3D, Mesh3D, SphereGeometry, TorusGeometry, View3D } from '@pixi/3d'
@@ -29,6 +35,7 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
   const view = new View3D({ autoResize: true, environment: { skyColor: palette.paper, groundColor: palette.sky } })
   app.stage.addChild(view)
   const particles = createParticles(app.stage)
+  const drawHud = createHud(app.stage)
   view.camera.mode = 'orthographic'
   const sun = new DirectionalLight({ intensity: 2.5 })
   sun.position.set(-12, 20, 16)
@@ -54,39 +61,35 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     return group
   }
 
-  const rocketPieces = [
-    [0xf4eee0, -0.03, 0, 0, 1.18, 0.45, 0.44, sphere],
-    [0xda5541, 0.40, 0, 0, 0.58, 0.34, 0.35, sphere],
-    [0x487c9c, 0.16, 0.06, 0.21, 0.25, 0.19, 0.05, sphere],
-    [0xda5541, -0.40, -0.18, 0, 0.30, 0.22, 0.40],
-    [0xda5541, -0.40, 0.18, 0, 0.30, 0.22, 0.40],
-  ]
-  const rocket = model(view.root, rocketPieces)
-  const flame = mesh(0xffaa45, -0.85, 0, 0, 0.65, 0.24, 0.24, sphere)
-  rocket.addChild(flame)
+  const courseModels = createCourseModels(model, mesh)
+  const drawRocket = courseModels.boostedRocket(view.root)
+  const drawCoins = courseModels.coinRenderer(view.root)
 
-  const { hole, start, length, radius } = COURSE
+  const { hole, start, length } = COURSE
   const cup = 0.6
   mesh(palette.peach, hole, -0.1, -1.75, cup * 2, 0.2, 2.5)
   mesh(palette.peach, hole, -0.1, 1.75, cup * 2, 0.2, 2.5)
-  mesh(palette.ink, hole, -0.19, 0, cup * 2, 0.05, 1)
+  mesh(palette.ink, hole, -0.045, 0, cup * 2, 0.05, 1)
+  mesh(palette.deepBlue, hole, -0.012, 0.41, cup * 2, 0.025, 0.18)
+  for (const side of [-1, 1]) mesh(palette.paper, hole + side * 0.65, 0.015, 0, 0.10, 0.035, 1.1)
   mesh(palette.paper, hole, 1.3, -0.6, 0.05, 2.6, 0.05)
-  const flag = mesh(palette.deepBlue, hole + 0.53, 2.3, -0.6, 1.05, 0.5, 0.05)
+  mesh(0xffc34d, hole, 2.64, -0.6, 0.13, 0.13, 0.13)
+  const flag = model(view.root, [
+    [palette.ink, 0.56, 0, 0, 1.12, 0.58, 0.05],
+    [0xe1614b, 0.56, 0, 0.03, 1.02, 0.48, 0.03],
+    ...Array.from({ length: 9 }, (_, i) =>
+      [palette.paper, 0.135 + (i % 3 * 2 + Math.floor(i / 3) % 2) * 0.17,
+        0.16 - Math.floor(i / 3) * 0.16, 0.055, 0.17, 0.16, 0.02]),
+  ])
+  flag.position.set(hole, 2.26, -0.6)
   mesh(palette.paper, start, 0.012, 0, 0.08, 0.025, 5.5)
 
-  const playerScale = 0.45
-  const parts = [
-    [-0.48, 0.47, 0, 0.65, 0.94, 0.7, palette.deepBlue],
-    [0.48, 0.47, 0, 0.65, 0.94, 0.7, palette.deepBlue],
-    [0, 1.43, 0, 1.8, 1.28, 1.04, palette.paper],
-    [0.14, 2.86, 0, 2.04, 1.7, 1.42, palette.peach],
-    [0.03, 3.65, 0, 2.13, 0.48, 1.49, palette.ink],
-    [0.05, 3.33, 0, 2.17, 0.24, 1.52, palette.clay],
-    [0.04, 2.98, 0.74, 0.15, 0.25, 0.1, palette.ink],
-    [0.63, 2.98, 0.74, 0.15, 0.25, 0.1, palette.ink],
-    [0.53, 2.62, 0.75, 0.34, 0.16, 0.1, palette.clay],
-    [1.01, 1.57, 0.29, 0.64, 0.49, 0.65, palette.peach],
-  ].map(([x, y, z, w, h, d, color]) => ({ x: x * playerScale, y: y * playerScale, z: z * playerScale, object: mesh(color, 0, 0, 0, w * playerScale, h * playerScale, d * playerScale) }))
+  const player = createPlayer(view.root, model, mesh, palette)
+  const { parts, grip: throwingHand } = player
+
+  const raisedArms = [player.free, throwingHand].map(hand => ({
+    hand, arm: mesh(palette.peach, 0, 0, 0, 0.17, 1, 0.18),
+  }))
 
   const hairSpikes = Array.from({ length: 5 }, (_, i) => {
     const spike = mesh(i % 2 ? 0xffb52f : 0xffe262, 0, 0, 0, 0.15, 0.52 - Math.abs(i - 2) * 0.09, 0.26)
@@ -107,22 +110,16 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     new TorusGeometry({ radius: 0.5, tube: 0.012, radialSegments: 5, tubularSegments: 32 }))
   pulse.visible = false
 
-  const throwingHand = parts.at(-1)
-  const ball = mesh(palette.ink, 0, 0, 0, 2 * radius, 2 * radius, 2 * radius, sphere)
-  const glint = mesh(palette.paper, 0, 0, 0, radius * 0.35, radius * 0.5, radius * 0.16, sphere)
-  const chain = new Container3D()
-  view.root.addChild(chain)
-  const linkGeometry = new TorusGeometry({ radius: 0.042, tube: 0.019, radialSegments: 6, tubularSegments: 10 })
-  const links = Array.from({ length: 24 }, (_, index) => {
-    const joint = new Container3D()
-    chain.addChild(joint)
-    const link = mesh(index % 2 ? palette.ink : palette.deepBlue, 0, 0, 0, 1, 1, 1, linkGeometry)
-    joint.addChild(link)
-    link.rotation.z = index % 2 ? Math.PI / 2 : 0
-    return joint
-  })
+  const hammer = createHammer(view.root, model, mesh, palette)
+  const { chain, links, socket } = hammer
   const landingMarker = mesh(0xd86b29, 0, 0.015, 0, 0.75, 0.04, 0.75, sphere)
-  const stars = Array.from({ length: 3 }, () => mesh(palette.paper, 0, 0, 0, 0.28, 0.28, 0.13))
+  const stars = Array.from({ length: 3 }, () => model(view.root, [
+    [palette.ink, 0, 0, -0.05, 0.34, 0.16, 0.04],
+    [palette.ink, 0, 0, -0.04, 0.16, 0.35, 0.04],
+    [0xffae38, 0, 0, 0, 0.28, 0.10, 0.06],
+    [0xffdb58, 0, 0, 0.02, 0.10, 0.29, 0.07],
+    [palette.paper, 0, 0, 0.06, 0.11, 0.11, 0.03],
+  ]))
   const dots = Array.from({ length: 16 }, () => mesh(0xffcc63, 0, 0, 0, 0.17, 0.17, 0.14))
 
   const dotOutlines = dots.map(() => mesh(0x63382d, 0, 0, 0, 0.23, 0.23, 0.11))
@@ -135,8 +132,12 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
   ].map(([a, b, color]) => ({ a, b, object: mesh(color, 0, 0, 0, 0.16, 1, 0.20) }))
   let ragdoll
   let ragdollTime = 0
+  let flinchTime = 0
   let cameraLift = 0
   let impactCamera
+  let landingPulse = 0
+  let lastFootBeat = 0
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   let replayFocus
   let replayWeight = 0
   let cameraCenter
@@ -164,21 +165,6 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     for (const gap of [...obstacles.pits, { x: hole, width: cup * 2 }]) {
       const left = gap.x - gap.width / 2
       add(palette.peach, (edge + left) / 2, -0.1, 0, left - edge, 0.2, 6)
-      if (gap.x !== hole) {
-        const rimWidth = 0.18
-        const interiorWidth = gap.width - 2 * rimWidth
-        add(0x8e6750, gap.x, -0.675, -2.8, interiorWidth, 1.35, 0.3)
-        add(0x694e40, gap.x, -1.45, 0, interiorWidth, 0.2, 5.92)
-        for (let rock = 0; rock < 5; rock++) {
-          add(rock % 2 ? 0xb08a66 : 0x987459, gap.x - gap.width * 0.35 + rock * gap.width * 0.17, -1.26, 0.4, 0.30, 0.16, 0.27, sphere)
-        }
-        for (const side of [-1, 1]) {
-          const lip = gap.x + side * gap.width / 2
-          // The wall stays inside the opening and its front face sits behind the lane.
-          add(0xb18b65, lip - side * rimWidth / 2, -0.685, 0, rimWidth, 1.33, 5.96)
-          add(0xe5a845, lip + side * 0.23, 0.017, 2.3, 0.19, 0.026, 1.15)
-        }
-      }
       edge = gap.x + gap.width / 2
     }
     const laneEnd = length + LANE_RENDER_MARGIN
@@ -189,84 +175,60 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
       add(palette.paper, markX, 0.017, 2, 0.12, 0.026, 1.5)
     }
     return {
-      trampolines: obstacles.trampolines.map(({ x, width }) => {
-        const frame = model(courseMeshes, [
-          [0x304b63, 0, 0.045, 0, width, 0.09, 2.05],
-          [0x6bc9bd, 0, 0.102, 0, width, 0.115, 2.02],
-          [0xffd369, -width / 2 + 0.14, 0.126, 0, 0.24, 0.068, 2.03],
-          [0xffd369, width / 2 - 0.14, 0.126, 0, 0.24, 0.068, 2.03],
-        ])
-        frame.position.x = x
-        const mat = model(frame, [
-          [0x344274, 0, -0.035, 0, width - 0.50, 0.07, 1.62],
-          ...[-0.64, 0, 0.64].map((offset) => [0xc2ece3, offset, 0.004, 0, 0.10, 0.008, 1.04]),
-        ])
-        return { frame, mat }
-      }),
-      rockets: obstacles.rockets.map(() => model(courseMeshes, rocketPieces)),
-      aircraft: obstacles.aircraft.map(({ kind }) => model(courseMeshes, kind === 'plane' ? [
-        [0xf0c982, -0.05, -0.02, 0, 2.38, 0.44, 0.52, sphere],
-        [0xf8e6ba, 0.12, -0.12, 0, 1.72, 0.25, 0.44, sphere],
-        [0xc9523e, 0.88, -0.01, 0, 0.55, 0.49, 0.55, sphere],
-        [0x43657d, 0.31, 0.20, 0, 0.62, 0.32, 0.40, sphere],
-        [0x9ac4ce, 0.44, 0.26, 0.13, 0.30, 0.19, 0.18, sphere],
-        [0xc9523e, 0.00, 0.55, 0, 1.13, 0.12, 1.60, sphere],
-        [0xc9523e, -0.05, -0.19, 0, 1.03, 0.11, 1.43, sphere],
-        [0xf9e7bf, -0.28, 0.19, -0.49, 0.055, 0.72, 0.055],
-        [0xf9e7bf, 0.29, 0.19, -0.49, 0.055, 0.72, 0.055],
-        [0xf9e7bf, -0.28, 0.19, 0.49, 0.055, 0.72, 0.055],
-        [0xf9e7bf, 0.29, 0.19, 0.49, 0.055, 0.72, 0.055],
-        [0xb74639, -0.94, 0.22, 0, 0.48, 0.52, 0.15, sphere],
-        [0xd6654d, -0.91, 0.02, 0, 0.47, 0.08, 0.68, sphere],
-        [0x514a4a, 0.21, -0.41, -0.30, 0.27, 0.27, 0.13, sphere],
-        [0x514a4a, 0.21, -0.41, 0.30, 0.27, 0.27, 0.13, sphere],
-        [0xf1d5a2, 0.21, -0.41, 0.37, 0.11, 0.11, 0.04, sphere],
-        [0xf1d5a2, 1.13, 0, 0, 0.19, 0.19, 0.19, sphere],
-        [0x493c45, 1.19, 0, 0, 0.064, 0.98, 0.14, sphere],
-      ] : [
-        [0x738caf, 0, 0, 0, 1.87, 0.29, 1.15, sphere],
-        [0xa7dfbd, 0, 0.18, 0, 0.82, 0.48, 0.64, sphere],
-        [0xffd76f, -0.52, -0.03, 0.46, 0.16, 0.10, 0.12, sphere],
-        [0xffd76f, 0, -0.03, 0.53, 0.16, 0.10, 0.12, sphere],
-        [0xffd76f, 0.52, -0.03, 0.46, 0.16, 0.10, 0.12, sphere],
-      ])),
+      pits: obstacles.pits.map(gap => createPit(courseMeshes, model, gap)),
+      trampolines: obstacles.trampolines.map(pad => createTrampoline(courseMeshes, model, pad)),
+      rockets: obstacles.rockets.map(() => courseModels.rocket(courseMeshes)),
+      aircraft: obstacles.aircraft.map(({ kind }) => kind === 'plane'
+        ? createPlane(courseMeshes, model, palette, sphere)
+        : createUfo(courseMeshes, model, palette)),
       rescues: [],
-      coins: obstacles.coins.map(({ lane }) => add(lane === 'low' ? 0xffdf96 : 0xffc644, 0, 0, 0, 0.64, 0.64, 0.16, sphere)),
-      birds: obstacles.birds.map((_, index) => {
-        const bird = new Container3D()
-        courseMeshes.addChild(bird)
-        function part(parent, ...args) {
-          const object = add(...args)
-          parent.addChild(object)
-          return object
-        }
-        const feather = index % 3 === 0 ? 0x777d92 : 0x4b6579
-        part(bird, feather, -0.06, 0, 0, 0.76, 0.38, 0.38, sphere)
-        part(bird, palette.paper, 0.09, -0.08, 0.12, 0.51, 0.24, 0.24, sphere)
-        part(bird, palette.paper, 0.29, 0.12, 0, 0.32, 0.30, 0.30, sphere)
-        part(bird, palette.ink, 0.36, 0.15, 0.13, 0.047, 0.047, 0.045, sphere)
-        part(bird, 0xf3a844, 0.48, 0.09, 0, 0.20, 0.085, 0.095, sphere)
-        part(bird, feather, -0.42, 0.04, 0, 0.37, 0.09, 0.22)
-        const wings = [-1, 1].map((side) => {
-          const wing = new Container3D()
-          wing.position.set(-0.06, 0.07, side * 0.14)
-          bird.addChild(wing)
-          part(wing, feather, -0.08, 0, side * 0.20, 0.40, 0.09, 0.48, sphere)
-          part(wing, palette.ink, -0.17, 0, side * 0.40, 0.28, 0.065, 0.27, sphere)
-          return wing
-        })
-        return { bird, wings }
-      }),
+      birds: obstacles.birds.map((_, index) => createBird(courseMeshes, model, palette, index)),
     }
   }
   let props
+  let sceneryTime = 0
+  const emptyCourse = { pits: [], trampolines: [], rockets: [], coins: [], birds: [], aircraft: [], rescues: [] }
 
-  function draw({ x, y, phase, power, origin, trail, preview, obstacles, effects, dt, cameraDt = dt, hitStopped, hitTarget, planeReplay, time, ambientTime, spin, spinRate, fallTime, dragged, orbitAxis, launchTime, runTime, recoveryTime, pitReturn, rocketTime, vx, vy }) {
+  function animateMenu() {
+    let frame
+    let previous
+    let time = 0
+    const tick = now => {
+      // The title needs less frequent redraws than the playable scene.
+      if (previous !== undefined && now - previous < 32) {
+        frame = requestAnimationFrame(tick)
+        return
+      }
+      const dt = previous === undefined ? 0 : Math.min(0.05, (now - previous) / 1000)
+      previous = now
+      time += dt
+      draw({
+        phase: 'ready', x: start, y: -COURSE.radius, origin: start, obstacles: emptyCourse,
+        power: 0, time, ambientTime: time, dt, effects: [], spin: 0, spinRate: 0,
+        launchTime: 0, runTime: 0, recoveryTime: 0, fallTime: 0, vx: 0, vy: 0,
+      })
+      if (!reduced.matches) frame = requestAnimationFrame(tick)
+    }
+    const refresh = () => {
+      cancelAnimationFrame(frame)
+      previous = undefined
+      tick(performance.now())
+    }
+    refresh()
+    window.addEventListener('resize', refresh)
+    reduced.addEventListener('change', refresh)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('resize', refresh)
+      reduced.removeEventListener('change', refresh)
+    }
+  }
+
+  function draw({ status, finishTime = 0, x, y, phase, power, origin, trail, preview, obstacles, effects, dt, cameraDt = dt, hitStopped, hitTarget, planeReplay, time, ambientTime, spin, spinRate, fallTime, dragged, orbitAxis, launchTime, runTime, recoveryTime, pitReturn, rocketTime, vx, vy }) {
     const width = Math.max(1, canvas.clientWidth)
     const height = Math.max(1, canvas.clientHeight)
     if (app.screen.width !== width || app.screen.height !== height) app.renderer.resize(width, height)
-    const size = Math.min(24, width / height * 6.5)
-    view.camera.orthographicSize = size
+    const finished = phase === 'holed'
     const throwing = phase === 'flying'
     const charging = phase === 'charging'
     const fallen = phase === 'fallen'
@@ -285,20 +247,42 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     const base = throwing ? origin : x
     const direction = base <= hole ? 1 : -1
     const ballHeight = -y
-    const stanceX = base - direction * (COURSE.chainLength + 0.20)
-    const progress = Math.min(1, runTime / 1.05)
-    if (!running) runEntryX = undefined
-    else if (runEntryX === undefined) {
-      runCameraStart = cameraCenter ?? x
-      runEntryX = Math.min(runCameraStart - size - 0.6, stanceX)
-    }
+    const reach = COURSE.chainLength + 0.20
+    const stanceX = base - direction * reach
     const ease = (t) => {
       const p = Math.max(0, Math.min(1, t))
       return p * p * (3 - 2 * p)
     }
+    const progress = Math.min(1, runTime / 1.05)
+    const reframe = running ? ease((progress - 0.5) / 0.48)
+      : recovering || pitRecovery ? ease(recoveryTime / 0.85)
+      : finished ? ease(finishTime / 0.55) : 1
+    // Keep the shot's framing through flight, including bounces past the flag.
+    // Only hand off to the next throwing direction while collecting the ball.
+    const normal = Math.min(24, width / height * 6.5)
+    const previousSize = shotHalfWidth(normal, origin, hole, reach)
+    const nextSize = shotHalfWidth(normal, base, hole, reach)
+    const size = previousSize + (nextSize - previousSize) * reframe
+    view.camera.orthographicSize = size
+    const runDirection = origin <= hole ? 1 : -1
+    if (!running) runEntryX = undefined
+    else if (runEntryX === undefined) {
+      runCameraStart = cameraCenter ?? x
+      const entry = runCameraStart - runDirection * (size + 0.6)
+      runEntryX = runDirection > 0 ? Math.min(entry, stanceX) : Math.max(entry, stanceX)
+    }
     let pivotX = running ? runEntryX + (stanceX - runEntryX) * progress : stanceX
     let stride = running ? Math.sin(runTime * Math.PI / RUN_STEP_SECONDS) * Math.sin(progress * Math.PI) : 0
-    let pivotY = fallen ? 0.26 : Math.abs(stride) * 0.13
+    let pivotY = Math.abs(stride) * 0.13
+    let cheer = 0
+    if (finished) {
+      const arrival = reduced.matches ? 1 : ease((finishTime - 0.14) / 0.92)
+      pivotX = hole - 1.55 - (1 - arrival) * (size + 2)
+      stride = Math.sin(finishTime * 22) * Math.sin(arrival * Math.PI)
+      const jump = reduced.matches ? 0 : Math.max(0, 1 - ((finishTime - 1.28) / 0.32) ** 2)
+      pivotY = 0.14 * Math.abs(stride) + 0.84 * jump
+      cheer = reduced.matches ? 1 : ease((finishTime - 0.85) / 0.22)
+    }
     let climbing = false
     if (pitRecovery && pitReturn) {
       const climbTime = recoveryTime * 1.65 / PIT_CLIMB_SECONDS
@@ -318,10 +302,15 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     const wobble = recovering && recoveryTime > 0.75 && recoveryTime < 1.22
       ? Math.sin((recoveryTime - 0.75) * 24) * (1.22 - recoveryTime) * 0.82
       : 0
-    const roll = recovering ? wobble - direction * 0.38 * Math.max(0, 1 - Math.abs(recoveryTime - 2.24) / 0.45) : fallen ? Math.min(fallTime * 8, Math.PI / 2) : 0
+    const getUp = ease((fallTime - 1.02) / 0.43)
+    const tumble = Math.min(fallTime * 8, Math.PI / 2) * (1 - getUp)
+    if (fallen) pivotY = 0.44 * Math.sin(tumble)
+    const roll = recovering ? wobble - direction * 0.38 * Math.max(0, 1 - Math.abs(recoveryTime - 2.24) / 0.45) : fallen ? direction * tumble : 0
+    flinchTime = carried ? Math.max(0, flinchTime - dt) : 0
     if (carried && (!ragdoll || launchTime < ragdollTime)) {
       ragdoll?.destroy()
       ragdoll = createRagdoll(pivotX, direction, throwingHand.object.position, length, base, (speed, impactX) => {
+        flinchTime = Math.min(0.29, 0.07 + speed * 0.012)
         particles.burst('dust', impactX, 0, speed)
         onBodyImpact(speed)
       })
@@ -382,31 +371,38 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
       particles.burst('dust', pivotX, -0.75, 2)
     }
     const squat = charging ? 0.08 + power * 0.12 + Math.sin(spin * 2) * 0.06 : picking * 0.5
+    const facing = pitRecovery ? -1 : running ? runDirection : direction
+    const footBeat = charging ? Math.floor(spin / Math.PI) : 0
+    if (footBeat > lastFootBeat && power > 0.4) {
+      particles.groundEffect({ kind: 'scuff', x: pivotX + (footBeat % 2 ? 0.12 : -0.12) })
+    }
+    lastFootBeat = footBeat
+    const dizzy = (fallen && fallTime >= 0.18 && fallTime < 1.17) || (recovering && recoveryTime < 0.94)
+    const flinch = flinchTime > 0 || dusting || (fallen && fallTime >= 1.17)
+    player.animate({ time, blinking, charging, spin, spinRate, carried, fallen, running,
+      direction: facing, dizzy, flinch, climbing, launchTime, cheer })
     parts.forEach((part, index) => {
+      const leg = part === player.left || part === player.right
       if (nodes) {
-        const node = [nodes.footA, nodes.footB, nodes.chest][index] ?? (part === throwingHand ? nodes.grip : nodes.head)
-        const tilt = index === 0 ? segmentAngle(nodes.footA, nodes.kneeA)
-          : index === 1 ? segmentAngle(nodes.footB, nodes.kneeB)
-            : index === 2 ? segmentAngle(nodes.hips, nodes.chest)
-              : segmentAngle(nodes.chest, nodes.head)
-        const faceX = node === nodes.head ? part.x - parts[3].x : 0
-        const faceY = node === nodes.head ? part.y - parts[3].y : 0
+        const node = nodes[part.anchor]
+        const joint = nodes[part.joint]
+        const tilt = leg ? segmentAngle(node, joint) : segmentAngle(joint, node)
         part.object.visible = true
-        part.object.position.set(node.x + faceX * Math.cos(tilt) - faceY * Math.sin(tilt), node.y + faceX * Math.sin(tilt) + faceY * Math.cos(tilt), node === nodes.grip ? 0 : part.z)
+        part.object.position.set(node.x, node.y, 0)
         part.object.rotation.set(0, 0, tilt)
         return
       }
-      const armSwing = idle && part === throwingHand ? Math.sin(time * 4) * 0.075 : 0
-      const legSwing = index === 0 ? stride : index === 1 ? -stride : 0
+      const armSwing = idle && part === throwingHand ? Math.sin(time * 4) * 0.075 : part === player.free ? -stride * 0.20 : 0
+      const legSwing = part === player.left ? stride : part === player.right ? -stride : 0
       const handReach = part === throwingHand ? picking * 0.46 + (dusting ? Math.sin(recoveryTime * 32) * 0.24 : 0) : 0
-      const px = (part.x + armSwing + handReach + legSwing * 0.53) * (pitRecovery ? -1 : running ? 1 : direction)
-      const py = part.y - (index > 1 ? squat + breathing : 0) + Math.max(0, legSwing) * 0.24
+      const raise = part === throwingHand || part === player.free ? cheer : 0
+      const px = (part.x * (1 + 0.6 * raise) + armSwing + handReach + legSwing * 0.53) * facing
+      const py = part.y + (1.48 - part.y) * raise - (!leg ? squat + breathing : 0) + Math.max(0, legSwing) * 0.24
         + (climbing && part === throwingHand ? 0.63 + stride * 0.16 : 0)
       const pz = part.z
       const rx = px * Math.cos(roll) - py * Math.sin(roll)
       const ry = px * Math.sin(roll) + py * Math.cos(roll)
-      part.object.visible = phase !== 'holed'
-      if (index === 6 || index === 7) part.object.scale.y = (blinking ? 0.055 : 0.25) * playerScale
+      part.object.visible = !finished || finishTime > 0.14
       part.object.position.set(
         pivotX + rx * Math.cos(yaw) + pz * Math.sin(yaw),
         pivotY + ry,
@@ -422,14 +418,24 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
         part.object.rotation.z = pose.rotation * (1 - blend) + roll * blend
       }
     })
+    for (const { hand, arm } of raisedArms) {
+      arm.visible = cheer > 0
+      if (!arm.visible) continue
+      const wrist = hand.object.position
+      const shoulderX = pivotX + Math.sign(hand.x) * 0.42
+      const shoulderY = pivotY + 0.77
+      arm.position.set((wrist.x + shoulderX) / 2, (wrist.y + shoulderY) / 2, wrist.z)
+      arm.scale.y = Math.hypot(wrist.x - shoulderX, wrist.y - shoulderY)
+      arm.rotation.z = Math.atan2(shoulderX - wrist.x, wrist.y - shoulderY)
+    }
     const golden = charging && power >= 1.2
     const thunder = charging && power >= 1.5
-    const head = parts[4].object.position
+    const head = player.head.object.position
     for (const [i, spike] of hairSpikes.entries()) {
       spike.visible = golden
       if (!golden) continue
       const offset = (i - 2) * 0.15
-      spike.position.set(head.x + offset * Math.cos(yaw), head.y + 0.24, head.z - offset * Math.sin(yaw))
+      spike.position.set(head.x + offset * Math.cos(yaw), head.y + 0.595, head.z - offset * Math.sin(yaw))
       spike.rotation.set(0, yaw, -offset * 1.8 + roll)
     }
     for (const [i, spark] of aura.entries()) {
@@ -462,10 +468,9 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
       pulse.rotation.x = Math.PI / 2
       pulse.scale.set(1.18 + 2.4 * wave, 1.18 + 2.4 * wave, 1 - 0.75 * wave)
     }
-    ball.visible = phase !== 'holed'
     const courseChanged = renderedObstacles !== obstacles
+    if (courseChanged || (finished && status.resultsReady)) particles.clear()
     if (courseChanged) {
-      particles.clear()
       renderedObstacles = obstacles
       props = populateCourse(obstacles)
       heldChain = null
@@ -500,7 +505,10 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     const grip = throwingHand.object.position
     const hand = { x: grip.x, y: grip.y, z: grip.z }
     if (idle || charging) {
-      if (!heldChain || heldOrigin !== x) heldChain = createHeldChain(hand, { x, y: ballHeight }, links.length)
+      if (!heldChain || heldOrigin !== x) {
+        heldChain = createHeldChain(hand, { x, y: ballHeight }, links.length)
+        if (obstacles === emptyCourse) heldChain.advance(hand, yaw, direction, 0, 0.35, { x, y: ballHeight, z: 0 })
+      }
       heldOrigin = x
       heldChain.advance(hand, yaw, direction, charging ? spinRate : 0, dt, idle ? { x, y: ballHeight, z: 0 } : null)
     } else {
@@ -510,16 +518,17 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     const ballPose = orbiting && turn > 0 && turn < 1 ? orbitPose(x, ballHeight, 0, direction * stretch)
       : charging ? tip : { x, y: ballHeight, z: 0 }
     const { x: bx, y: by, z: bz } = ballPose
-    const torso = parts[2].object.position
+    const torso = player.chest.object.position
     // Use the physical chest for horizontal framing and the projectile for altitude.
     const chest = carried ? ragdoll.nodes.chest : torso
     const trackBall = throwing || running || phase === 'holed'
     const trackingMode = carried ? 'pair' : trackBall ? 'ball' : pitRecovery ? 'pit' : 'player'
     const anchorX = carried ? chest.x + (x - chest.x) * 0.45 : trackBall ? x : chest.x
     const anchorY = trackBall ? ballHeight : torso.y
-    const { left: deadzoneLeft, right: deadzoneRight } = horizontalCameraEdges(size)
+    const { left: deadzoneLeft, right: deadzoneRight } = horizontalCameraEdges(size, direction)
+    const playerOffset = direction > 0 ? deadzoneLeft : -deadzoneRight
     const clampCenter = (value) => Math.min(length + LANE_RENDER_MARGIN - size, Math.max(size - LANE_RENDER_MARGIN, value))
-    const playerFrame = clampCenter(stanceX + deadzoneLeft)
+    const playerFrame = clampCenter(stanceX + playerOffset)
     // Hit stop freezes the world, while the impact offset runs on the camera clock.
     const resetCamera = courseChanged || cameraCenter === undefined
     if (resetCamera) {
@@ -529,6 +538,7 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
       previousVerticalSpeed = undefined
       verticalLead = 0
       impactCamera = null
+      landingPulse = 0
       replayFocus = null
       replayWeight = 0
     }
@@ -550,15 +560,17 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
       if (throwing) {
         cameraCenter = clampCenter(followDeadzone(cameraCenter, target.x, deadzoneLeft, deadzoneRight))
       } else if (running) {
-        const reframe = ease((progress - 0.5) / 0.48)
         cameraCenter = runCameraStart + (playerFrame - runCameraStart) * reframe
       } else if (recovering || pitRecovery) {
         const recoveryDuration = pitRecovery ? PIT_CLIMB_SECONDS : 2.8
         const finish = ease((recoveryTime - recoveryDuration + 0.5) / 0.48)
-        const recoveryFrame = clampCenter(target.x + deadzoneLeft)
+        const recoveryFrame = clampCenter(target.x + playerOffset)
         const desiredFrame = recoveryFrame + (playerFrame - recoveryFrame) * finish
         cameraCenter += (desiredFrame - cameraCenter) * Math.max(finish, 1 - Math.exp(-8 * followDt))
-      } else if (phase !== 'holed') {
+      } else if (finished) {
+        const frame = hole + size * (width >= 760 ? 0.36 : -0.12)
+        cameraCenter += (frame - cameraCenter) * (reduced.matches || status.resultsReady ? 1 : 1 - Math.exp(-5 * followDt))
+      } else {
         cameraCenter = playerFrame
       }
     }
@@ -610,22 +622,33 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     const impactStrength = (impactCamera?.strength ?? 0) * impactEnvelope
     const kick = Math.sin(Math.PI * Math.min(1, impactAge / 0.16))
     const vibration = Math.sin(impactAge * 79)
-    const center = followCenter + (replayCenter - followCenter) * replayWeight
+    // Add only a render offset. Keep the follow controller and collision freeze independent.
+    landingPulse = Math.max(0, landingPulse - cameraDt / 0.19)
+    for (const effect of effects) {
+      if (effect.kind === 'landing' && effect.speed > 12) {
+        landingPulse = Math.min(1, (effect.speed - 12) / 20)
+      }
+    }
+    const recoil = throwing && status.sweet && !reduced.matches
+      ? Math.sin(Math.PI * Math.min(1, launchTime / 0.18)) * 0.12 : 0
+    const thump = reduced.matches ? 0 : 0.086 * landingPulse ** 2 * Math.sin(landingPulse * Math.PI * 3)
+    const center = followCenter + (replayCenter - followCenter) * replayWeight - direction * recoil
       + (impactCamera?.direction ?? 0) * impactStrength * (0.24 * kick + 0.038 * vibration)
-    const shakeY = impactStrength * (0.03 * kick + 0.032 * vibration)
+    const shakeY = thump + impactStrength * (0.03 * kick + 0.032 * vibration)
     const pixelsPerMeter = width / (2 * size)
-    const openingCenter = clampCenter(start - COURSE.chainLength - 0.20 + deadzoneLeft)
+    const openingCenter = clampCenter(start - reach + horizontalCameraEdges(size).left)
     const groundLine = height / 2 + 3.4 * pixelsPerMeter * 0.993
-    drawRiverbank(center, openingCenter, pixelsPerMeter / 16, groundLine, (lift + shakeY) * pixelsPerMeter * 0.993, ambientTime)
+    sceneryTime += dt
+    const flyby = throwing && by >= 0 && !reduced.matches
+      ? { x: bx, height: by, vx, speed: Math.hypot(vx, vy), carried } : null
+    drawRiverbank(center, openingCenter, pixelsPerMeter / 16, groundLine,
+      (lift + shakeY) * pixelsPerMeter * 0.993, sceneryTime, width, flyby, courseChanged, finished && !reduced.matches && finishTime < 2)
     view.camera.position.set(center, 9.3 + lift + shakeY, 48)
     view.camera.lookAt({ x: center, y: 3.4 + lift + shakeY, z: 0 })
-    obstacles.trampolines.forEach((pad, index) => {
-      const { frame, mat } = props.trampolines[index]
-      frame.visible = Math.abs(pad.x - center) < size + pad.width
-      const age = ambientTime - pad.lastBounce
-      const flex = age < 0.36 ? Math.sin(age * 27) * Math.exp(-10 * age) * 0.10 : 0
-      mat.position.y = TRAMPOLINE_HEIGHT + 0.004 - flex
+    props.pits.forEach((pit, i) => {
+      pit.visible = Math.abs(pit.position.x - center) < size + obstacles.pits[i].width / 2 + 1
     })
+    props.trampolines.forEach(drawPad => drawPad(center, size, ambientTime))
     obstacles.rockets.forEach((pickup, index) => {
       const object = props.rockets[index]
       object.visible = !pickup.taken && Math.abs(pickup.x - center) < size + 2
@@ -634,124 +657,35 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
       object.rotation.z = 0.35 + Math.sin(ambientTime * 3) * 0.18
     })
     obstacles.aircraft.forEach((craft, index) => {
-      const object = props.aircraft[index]
+      const { object, animate } = props.aircraft[index]
       const impactPose = hitTarget?.object === craft
       const animationTime = impactPose ? hitTarget.time : ambientTime
       object.visible = (!craft.dead || impactPose) && Math.abs(craft.x - center) < size + 3
+      if (!object.visible) return
       object.position.set(craft.x, -craft.y, 0)
-      object.rotation.z = Math.sin(animationTime * 3 + index) * 0.11
-      if (craft.kind === 'plane') {
-        object.rotation.y = -0.32
-        object.children.at(-1).rotation.x = animationTime * 28
-      }
+      animate(craft, animationTime)
     })
     obstacles.rescues.forEach((rescue, index) => {
-      let rig = props.rescues[index]
-      if (!rig) {
-        const passenger = model(courseMeshes, [
-          [0xeec4a3, 0, 0.22, 0, 0.28, 0.26, 0.23],
-          [0xd28352, 0, 0.34, 0, 0.32, 0.11, 0.25],
-          [0x343f53, 0, 0.248, 0.12, 0.25, 0.066, 0.045],
-          [0xa9d6e1, -0.062, 0.25, 0.15, 0.075, 0.040, 0.025],
-          [0xa9d6e1, 0.062, 0.25, 0.15, 0.075, 0.040, 0.025],
-          [0x538597, 0, -0.05, 0, 0.25, 0.27, 0.21],
-          [0x345769, 0, -0.02, -0.12, 0.20, 0.23, 0.11],
-          [0xc79860, -0.064, -0.035, 0.117, 0.036, 0.22, 0.025],
-          [0xc79860, 0.064, -0.035, 0.117, 0.036, 0.22, 0.025],
-          [0x538597, -0.174, 0.06, 0.01, 0.095, 0.19, 0.10],
-          [0x538597, 0.174, 0.06, 0.01, 0.095, 0.19, 0.10],
-          [0xeec4a3, -0.188, 0.17, 0.04, 0.094, 0.085, 0.11],
-          [0xeec4a3, 0.188, 0.17, 0.04, 0.094, 0.085, 0.11],
-          [0x303a59, -0.073, -0.245, 0, 0.10, 0.17, 0.14],
-          [0x303a59, 0.073, -0.245, 0, 0.10, 0.17, 0.14],
-          [0x40343b, -0.078, -0.332, 0.04, 0.12, 0.075, 0.20],
-          [0x40343b, 0.078, -0.332, 0.04, 0.12, 0.075, 0.20],
-        ])
-        const guide = rescue.parachute ? model(courseMeshes, [
-          [0xe7866a, 0, 0.85, 0, 1.04, 0.32, 0.58, sphere],
-          [0xf9d4a0, 0, 0.87, 0.01, 0.38, 0.32, 0.60, sphere],
-          [0xf6e2b9, -0.188, 0.46, 0.04, 0.017, 0.59, 0.017],
-          [0xf6e2b9, 0.188, 0.46, 0.04, 0.017, 0.59, 0.017],
-        ]) : model(courseMeshes, [
-          [0xf0bf93, 0.47, 0.19, 0, 0.28, 0.29, 0.25],
-          [0x27334b, 0.43, 0.32, 0, 0.29, 0.12, 0.26],
-          [0x29435f, 0.53, 0.22, 0.13, 0.075, 0.045, 0.025],
-          [0x2869be, 0.13, 0.04, 0, 0.57, 0.32, 0.32],
-          [0xe8b24d, 0.23, 0.07, 0.17, 0.13, 0.13, 0.025],
-          [0xd6323c, -0.15, 0.018, 0, 0.24, 0.29, 0.30],
-          [0x2869be, -0.42, 0, -0.075, 0.44, 0.12, 0.12],
-          [0x2869be, -0.40, -0.09, 0.09, 0.43, 0.12, 0.13],
-          [0xd6323c, -0.67, 0, -0.075, 0.22, 0.15, 0.14],
-          [0xd6323c, -0.65, -0.09, 0.09, 0.21, 0.15, 0.15],
-          [0x2869be, 0.59, 0.05, 0.18, 0.55, 0.12, 0.13],
-          [0xf0bf93, 0.91, 0.05, 0.18, 0.16, 0.14, 0.15],
-          [0x22569f, -0.02, -0.10, -0.16, 0.42, 0.12, 0.13],
-          [0xf0bf93, -0.22, -0.10, -0.16, 0.12, 0.13, 0.13],
-          [0xca2637, -0.28, 0.19, -0.20, 0.92, 0.06, 0.48],
-          [0xe1444a, -0.68, 0.23, -0.20, 0.28, 0.047, 0.48],
-        ])
-        passenger.scale.set(2.3, 2.3, 2.3)
-        const guideScale = rescue.parachute ? 2.3 : 1.65
-        guide.scale.set(guideScale, guideScale, guideScale)
-        rig = { passenger, guide }
-        props.rescues[index] = rig
-      }
-      const t = rescue.age
-      const caught = Math.max(0, t - RESCUE_CATCH_SECONDS)
-      const fall = Math.min(t, RESCUE_CATCH_SECONDS)
-      const floor = 0.85
-      const descent = Math.max(0, Math.min(t, (-rescue.y - floor - 0.42) / 1.5))
-      const px = rescue.x + (rescue.parachute ? -0.6 * descent + Math.sin(descent * 2.7) * 0.21 : caught * 7.8)
-      const py = Math.max(floor, -rescue.y - (rescue.parachute ? 0.42 + t * 1.5 : 4 * fall ** 2 - caught * 3.4))
-      rig.passenger.visible = rescue.parachute ? t < descent + 0.85 : t < 4
-      rig.guide.visible = rig.passenger.visible && (rescue.parachute ? t > 0.18 && py > floor : t > 0.2)
-      const sway = rescue.parachute && py > floor ? Math.sin(t * 3.8) * 0.12 : 0
-      rig.passenger.rotation.z = sway
-      rig.passenger.position.set(px, py, 0.35)
-      const approach = rescue.parachute ? 0 : Math.max(0, RESCUE_CATCH_SECONDS - t) * 10
-      rig.guide.rotation.z = rescue.parachute ? sway : 0.12 + Math.sin(t * 5) * 0.04
-      if (!rescue.parachute) {
-        rig.guide.children.at(-1).rotation.z = Math.sin(t * 20) * 0.26
-      }
-      rig.guide.position.set(px - approach, py + (rescue.parachute ? 0 : 0.23 - approach * 0.35), 0.35)
+      props.rescues[index] ??= createRescue(courseMeshes, model, palette, rescue)
+      props.rescues[index]()
     })
-    obstacles.coins.forEach((coin, i) => {
-      const object = props.coins[i]
-      object.visible = !coin.taken && Math.abs(coin.x - center) < size + 2
-      object.position.set(coin.x, -coin.y, 0)
-      object.rotation.y = ambientTime * 4 + i * 0.4
-    })
+    drawCoins(obstacles.coins, center, size, ambientTime)
     obstacles.birds.forEach((obstacle, i) => {
-      const { bird, wings } = props.birds[i]
+      const { bird, animate } = props.birds[i]
       const impactPose = hitTarget?.object === obstacle
       const animationTime = impactPose ? hitTarget.time : ambientTime
       bird.visible = (!obstacle.dead || impactPose) && Math.abs(obstacle.x - center) < size + 2
         && Math.abs(-obstacle.y - 3.4 - lift) < height / pixelsPerMeter / 2 + 2
       if (!bird.visible) return
       bird.position.set(obstacle.x, -obstacle.y, 0)
-      bird.scale.x = obstacle.vx < 0 ? -1 : 1
-      const startled = obstacle.cooldown > 0.48
-      bird.rotation.z = Math.max(-0.25, Math.min(0.25, -obstacle.vy * 0.20))
-      const flap = Math.sin(animationTime * (startled ? 24 : 12) + i * 1.7)
-      wings.forEach((wing, side) => {
-        const sign = side === 0 ? -1 : 1
-        wing.rotation.x = sign * (flap * 0.9 - 0.28)
-        wing.rotation.y = sign * 0.36
-      })
+      animate(obstacle, animationTime)
     })
     const boosted = throwing && rocketTime > 0
-    rocket.visible = boosted
-    if (boosted) {
-      rocket.position.set(bx, by, bz)
-      rocket.rotation.z = Math.atan2(-vy, vx)
-      flame.scale.x = 0.52 + 0.23 * Math.sin(time * 56)
-    }
-    ball.visible = ball.visible && !boosted
-    ball.position.set(bx, by, bz)
-    ball.rotation.z = -x / 5
-    glint.visible = ball.visible
-    glint.position.set(bx - radius * 0.42, by + radius * 0.42, bz + radius * 0.79)
-    chain.visible = ball.visible || boosted
+    drawRocket(boosted, ballPose, vx, vy, ambientTime)
+    const sink = finished ? ease(finishTime / 0.24) : 0
+    const shotPose = finished ? { x: hole, y: COURSE.radius - 0.43 * sink, z: 0 } : ballPose
+    hammer.draw({ pose: shotPose, charging, throwing, boosted, sweet: status?.sweet, power, spin, vx, vy, launchTime,
+      time: ambientTime, visible: sink < 1, sink })
     if (chain.visible) {
       const loose = (throwing && !carried) || running || (recovering && recoveryTime < 2.2)
       const swing = Math.sin(launchTime * 17)
@@ -780,6 +714,7 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
           z: anchor.z + (bz - anchor.z) * t,
         }
       }
+      if (socket.visible) socket.lookAt(heldChain?.nodes.at(-5) ?? point(1 - 4 / links.length))
       links.forEach((joint, index) => {
         const a = heldChain?.nodes[index]
         const b = heldChain?.nodes[index + 1]
@@ -790,11 +725,16 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
         joint.lookAt(heldChain ? b : point((index + 1) / links.length))
       })
     }
+    const dizzyAge = fallen ? fallTime - 0.18 : recoveryTime
+    const dizzyDuration = fallen ? 0.99 : 0.94
     stars.forEach((star, index) => {
-      star.visible = fallen
-      const orbitAngle = time * 7 + index * Math.PI * 2 / stars.length
-      star.position.set(pivotX - 1.2 + Math.cos(orbitAngle) * 0.45, 0.95 + Math.sin(orbitAngle) * 0.2, 0.55)
-      star.rotation.z = orbitAngle
+      star.visible = dizzy
+      if (!dizzy) return
+      const angle = index * Math.PI * 2 / stars.length + (reduced.matches ? 0 : dizzyAge * 7)
+      const size = ease(dizzyAge / 0.10) * ease((dizzyDuration - dizzyAge) / 0.20)
+      star.scale.set(size * (0.88 + 0.2 * Math.cos(angle)))
+      star.position.set(head.x + Math.cos(angle) * 0.51, head.y + 0.87 + Math.sin(angle) * 0.15, head.z + 0.55)
+      star.rotation.z = angle
     })
     flag.rotation.y = Math.sin(ambientTime * 6) * 0.32
 
@@ -804,20 +744,34 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
       const point = throwing ? trail[index] : preview?.points[index]
       const outline = dotOutlines[index]
       dot.visible = outline.visible = Boolean(point)
-      if (point) outline.position.set(throwing ? point[0] : point.x, throwing ? -point[1] : -point.y, 0)
-      if (point) dot.position.set(throwing ? point[0] : point.x, throwing ? -point[1] : -point.y, 0.10)
+      if (!point) return
+      const scale = throwing
+        ? Math.max(0, 1 - (launchTime - point.time) / TRAIL_SECONDS) * Math.min(1, point.speed / 44) * (0.6 + 0.15 * power)
+        : 1
+      dot.scale.set(0.17 * scale, 0.17 * scale, 0.14 * scale)
+      outline.scale.set(0.23 * scale, 0.23 * scale, 0.11 * scale)
+      outline.position.set(point.x, -point.y, 0)
+      dot.position.set(point.x, -point.y, 0.10)
     })
     effects.forEach((effect) => {
-      if (effect.kind === 'score') particles.showScore(effect)
+      if (effect.kind === 'confetti') {
+        if (!reduced.matches) particles.confetti(effect)
+      } else if (effect.kind === 'release') particles.release(effect)
+      else if (effect.kind === 'landing' || effect.kind === 'skid') particles.groundEffect(effect)
+      else if (effect.kind === 'score') particles.showScore(effect)
       else if (effect.kind === 'help') particles.showHelp(effect)
       else particles.burst(effect.kind, effect.x, effect.y, effect.speed)
     })
     particles.draw(cameraDt, center, 3.4 + lift + shakeY, pixelsPerMeter, width, height)
+    drawHud(finished ? null : status, width, height, time,
+      width / 2 + (pivotX - center) * pixelsPerMeter,
+      groundLine + (lift + shakeY - pivotY - 2.44) * pixelsPerMeter * 0.993, obstacles)
     app.render()
     return carried && Math.hypot(x - ragdoll.nodes.grip.x, ballHeight - ragdoll.nodes.grip.y) >= COURSE.chainLength * 0.90
   }
 
   return {
+    animateMenu,
     draw,
     isPlayerAirborne() {
       return Boolean(ragdoll && ragdoll.nodes.hips.y > 0.65 && ragdoll.nodes.footA.y > 0.23 && ragdoll.nodes.footB.y > 0.23)

@@ -6,6 +6,7 @@ export const COURSE = {
   radius: 0.21,
 }
 
+export const TRAIL_SECONDS = 0.55
 export const RUN_STEP_SECONDS = 0.18
 export const PIT_CLIMB_SECONDS = 2.7
 export const PIT_ASCENT_START = PIT_CLIMB_SECONDS * 0.45 / 1.65

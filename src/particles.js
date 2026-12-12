@@ -26,6 +26,59 @@ export function createParticles(stage) {
     }
     while (particles.length > 260) particles.shift().graphic.destroy()
   }
+  function confetti({ x, y }) {
+    const colors = [0xffcd50, 0xe55450, 0x54a4bf, 0xfff1d1, 0xf58ba2]
+    for (let i = 0; i < 68; i++) {
+      const graphic = new Graphics().rect(-0.5, -0.9, 1, 1.8).fill(colors[i % colors.length])
+      layer.addChild(graphic)
+      const speed = 3 + (i * 17 % 23) * 0.45
+      particles.push({
+        graphic, x, y, vx: i % 2 ? speed : -speed, vy: -9 - (i * 13 % 31) * 0.21,
+        gravity: 15, size: 0.09 + i % 4 * 0.02, life: 1.6 + (i % 7) * 0.12, age: 0, confetti: true,
+      })
+    }
+  }
+  function release({ x, y, angle }) {
+    const graphic = new Graphics()
+    // Broken ring perpendicular to the throw, with short rays pointing back.
+    for (const side of [-1, 1]) {
+      const start = side * Math.PI / 2 - 1.22
+      graphic.moveTo(Math.cos(start), Math.sin(start)).arc(0, 0, 1, start, start + 2.44)
+        .stroke({ color: 0xfff4cb, width: 0.09 })
+      for (let i = 0; i < 3; i++) {
+        const a = side * (1.8 + i * 0.43)
+        graphic.moveTo(Math.cos(a), Math.sin(a))
+          .lineTo(2.35 * Math.cos(a), 1.22 * Math.sin(a))
+          .stroke({ color: i === 1 ? 0xffb538 : 0xfff3bb, width: 0.10 })
+      }
+    }
+    // Place the flash just beyond the hand, above the running surface.
+    x += 1.55 * Math.cos(angle)
+    y += Math.min(-0.73, 1.55 * Math.sin(angle))
+    graphic.rotation = angle
+    layer.addChild(graphic)
+    particles.push({ graphic, x, y, age: 0, life: 0.26, ring: true })
+  }
+  function groundEffect({ kind, x, speed }) {
+    if (kind === 'landing') burst('dust', x, 0, speed)
+    const skid = kind === 'skid'
+    const scuff = kind === 'scuff'
+    const count = skid ? 1 : scuff ? 3 : Math.min(10, Math.floor(speed / 4))
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 ? 1 : -1
+      const color = skid ? 0xae7359 : scuff ? 0xf8dfb4 : [0x986850, 0xc78663, 0xffda9d][i % 3]
+      const graphic = new Graphics().rect(-0.5, -0.5, 1, 1).fill(color)
+      layer.addChild(graphic)
+      particles.push({
+        graphic, x: x + (scuff ? side * 0.22 : 0), y: 0, age: 0,
+        life: skid ? 0.48 : scuff ? 0.28 : 0.55,
+        size: skid ? 0.09 + Math.min(0.15, speed * 0.01) : scuff ? 0.09 : 0.055 + i % 3 * 0.02,
+        vx: skid ? 0 : side * (scuff ? 1 + i * 0.4 : 1.8 + i * 0.36),
+        vy: skid ? 0 : scuff ? -0.6 - i * 0.25 : -1.7 - (i * 3 % 7) * 0.46,
+        gravity: skid ? 0 : scuff ? 3 : 18, dust: scuff, skid, ground: true,
+      })
+    }
+  }
   function showScore({ x, y, points }) {
     const graphic = new Text({
       text: '+' + points,
@@ -53,7 +106,7 @@ export function createParticles(stage) {
     particles.splice(0).forEach((particle) => particle.graphic.destroy())
   }
   return {
-    burst, clear, showScore, showHelp,
+    burst, confetti, release, groundEffect, clear, showScore, showHelp,
     draw(dt, center, cameraHeight, scale, width, height) {
       const drag = Math.exp(-dt * 1.3)
       const horizontalTravel = (1 - drag) / 1.3
@@ -79,11 +132,34 @@ export function createParticles(stage) {
           p.graphic.alpha = Math.min(p.help ? p.age / 0.25 : 1, (p.life - p.age) / (p.help ? 0.4 : 0.25))
           continue
         }
+        if (p.ring) {
+          const t = p.age / p.life
+          const radius = (0.25 + 0.59 * (1 - (1 - t) ** 3)) * scale
+          p.graphic.position.set(width / 2 + (p.x - center) * scale, height / 2 + (cameraHeight + p.y) * scale * 0.993)
+          p.graphic.scale.set(radius * 0.52, radius)
+          p.graphic.alpha = 1 - t * t
+          continue
+        }
         p.x += p.vx * horizontalTravel
         p.y += p.vy * dt + p.gravity * dt ** 2 / 2
         p.vy += p.gravity * dt
+        if (p.confetti && p.y > 0) {
+          p.graphic.destroy()
+          particles.splice(i, 1)
+          continue
+        }
+        if (p.ground && p.y > 0) {
+          p.y = 0
+          p.vy *= -0.32
+          p.vx *= 0.6
+        }
         p.vx *= drag
         p.graphic.position.set(Math.round(width / 2 + (p.x - center) * scale), Math.round(height / 2 + (cameraHeight + p.y) * scale * 0.993))
+        if (p.skid) {
+          p.graphic.scale.set(scale * p.size, scale * 0.032)
+          p.graphic.alpha = 0.55 * (1 - p.age / p.life)
+          continue
+        }
         p.graphic.scale.set(p.size * scale * (p.dust ? 1 + p.age * 2 : 1))
         p.graphic.rotation += dt * (p.dust ? 0.3 : 7)
         p.graphic.alpha = (1 - p.age / p.life) * (p.dust ? 0.62 : 1)
