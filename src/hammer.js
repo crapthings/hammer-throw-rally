@@ -62,8 +62,8 @@ export function createHammer(root, model, mesh, palette) {
     return bolt
   })
 
-  function draw({ pose, charging, throwing, boosted, sweet, power, spin, vx, vy, launchTime, time, visible, sink = 0 }) {
-    chain.visible = visible && sink === 0
+  function draw({ pose, charging, throwing, boosted, sweet, power, spin, vx, vy, launchTime, time, visible, finished, sink = 0 }) {
+    chain.visible = visible && !finished
     ball.visible = visible && !boosted
     socket.visible = ball.visible && chain.visible
     if (!ball.visible) return
@@ -76,7 +76,7 @@ export function createHammer(root, model, mesh, palette) {
     const flare = sweet && throwing ? Math.max(0, 1 - launchTime / 0.38) : 0
     const wakeLength = rush * (0.72 + 0.35 * power + 0.5 * flare)
     const charge = charging ? power : throwing ? power * Math.max(0, 1 - Math.max(0, launchTime - 0.42) / 1.6) : 0
-    rotor.rotation.z = -0.55 + (charging ? spin : throwing ? -x * 0.34 : 0)
+    rotor.rotation.z = -0.55 + (finished ? (COURSE.hole - x) / radius : charging ? spin : throwing ? -x * 0.34 : 0)
     shell.emissive.strength = Math.max(0, Math.min(0.78, (charge - 0.85) * 0.88)) * (0.92 + 0.08 * Math.sin(time * 26))
 
     wake.visible = rush > 0

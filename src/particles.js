@@ -26,14 +26,36 @@ export function createParticles(stage) {
     }
     while (particles.length > 260) particles.shift().graphic.destroy()
   }
-  function confetti({ x, y }) {
+  function firework(x, y, grade, side) {
+    const color = grade === 'perfect' ? 0xffb62e : side < 0 ? 0xe85178 : 0x3683ed
+    for (let i = 0; i < 24; i++) {
+      const angle = i * Math.PI / 12
+      const speed = i % 2 ? 3.6 : 5.8
+      const graphic = new Graphics()
+      if (i % 4 === 0) {
+        graphic.star(0, 0, 5, 1, 0.5).fill(0xffdc59).stroke({ color: 0x9f521c, width: 0.12 })
+      } else {
+        graphic.rect(-0.22, -0.86, 0.44, 1.72).fill(i % 2 ? 0xfff5ce : color)
+        graphic.rotation = angle + Math.PI / 2
+      }
+      layer.addChild(graphic)
+      particles.push({
+        graphic, x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 0.9,
+        gravity: 4, size: i % 4 === 0 ? 0.21 : 0.16, life: 0.9, age: 0, spark: true,
+      })
+    }
+  }
+  function confetti({ x, y, grade }, halfWidth) {
     const colors = [0xffcd50, 0xe55450, 0x54a4bf, 0xfff1d1, 0xf58ba2]
-    for (let i = 0; i < 68; i++) {
+    const count = grade === 'perfect' ? 100 : grade === 'great' ? 68 : 42
+    for (let i = 0; i < count; i++) {
       const graphic = new Graphics().rect(-0.5, -0.9, 1, 1.8).fill(colors[i % colors.length])
       layer.addChild(graphic)
       const speed = 3 + (i * 17 % 23) * 0.45
+      const side = i % 2 ? 1 : -1
+      const cannon = grade === 'perfect' ? side * Math.min(halfWidth * 0.77, 6) : 0
       particles.push({
-        graphic, x, y, vx: i % 2 ? speed : -speed, vy: -9 - (i * 13 % 31) * 0.21,
+        graphic, x: x + cannon, y, vx: cannon ? -cannon * speed / 6 : side * speed, vy: -9 - (i * 13 % 31) * 0.21,
         gravity: 15, size: 0.09 + i % 4 * 0.02, life: 1.6 + (i % 7) * 0.12, age: 0, confetti: true,
       })
     }
@@ -106,7 +128,7 @@ export function createParticles(stage) {
     particles.splice(0).forEach((particle) => particle.graphic.destroy())
   }
   return {
-    burst, confetti, release, groundEffect, clear, showScore, showHelp,
+    burst, confetti, firework, release, groundEffect, clear, showScore, showHelp,
     draw(dt, center, cameraHeight, scale, width, height) {
       const drag = Math.exp(-dt * 1.3)
       const horizontalTravel = (1 - drag) / 1.3
@@ -161,8 +183,9 @@ export function createParticles(stage) {
           continue
         }
         p.graphic.scale.set(p.size * scale * (p.dust ? 1 + p.age * 2 : 1))
-        p.graphic.rotation += dt * (p.dust ? 0.3 : 7)
-        p.graphic.alpha = (1 - p.age / p.life) * (p.dust ? 0.62 : 1)
+        if (!p.spark) p.graphic.rotation += dt * (p.dust ? 0.3 : 7)
+        const fade = 1 - p.age / p.life
+        p.graphic.alpha = p.spark ? Math.min(1, 2 * fade) : fade * (p.dust ? 0.62 : 1)
       }
     },
   }

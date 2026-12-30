@@ -162,7 +162,7 @@ function createMeter(parent) {
     value.text = Math.floor(power + 1e-9) + '%'
     value.position.set(120, -21 + shake)
     aim.text = s.angle + '°  ·  ' + i18n.t('landing', { distance: Math.abs(s.landing - s.position).toFixed(1) })
-    cue.visible = power >= 72
+    cue.visible = power >= 72 && (s.tip !== 'guideAim' || s.sweet)
     cue.text = i18n.t(s.sweet ? 'releaseNow' : 'releaseTiming').toUpperCase()
     cue.style.fill = s.sweet ? gold : paper
     cue.scale.set(s.sweet ? 1.16 : 1)
@@ -176,10 +176,11 @@ function createMeter(parent) {
       box(bar, a, -7, w, 3, paper)
     })
     if (s.sweet) bar.rect(-123, -10, 244, 21).stroke({ color: gold, width: 2 })
+    return meter.position
   }
 }
 
-export function createHud(stage) {
+export function createHud(stage, field) {
   const hud = new Container()
   stage.addChild(hud)
   const stats = new Container()
@@ -222,6 +223,8 @@ export function createHud(stage) {
     const pad = width < 650 ? 12 : 22
     const topScale = Math.min(1, (width - pad - 68) / 396)
     stats.scale.set(topScale)
+    // Leave room for the tutorial skip button on narrow screens.
+    score.visible = !(w < 520 && s.tip === 'guideAim' && s.phase === 'ready')
     score.scale.set(topScale)
     stats.position.set(pad, pad)
     score.position.set(Math.round(Math.max(pad + 190 * topScale, (width - 196 * topScale) / 2)), pad)
@@ -234,16 +237,26 @@ export function createHud(stage) {
       flight.text = i18n.t('shot') + ' ' + s.shotDistance.toFixed(1) + ' m'
       heightLabel.text = i18n.t('height') + ' ' + s.height.toFixed(1) + ' m'
     }
-    const notice = s.notice || (s.phase === 'running' || s.phase === 'recovering' ? s.phase : '')
-    message.text = notice ? i18n.t(notice) : ''
+    const notice = s.notice === 'guideRetry' || s.notice === 'guideReplay' ? '' : s.notice || (s.phase === 'running' || s.phase === 'recovering' ? s.phase : '')
+    const approaching = s.phase === 'flying' && s.distance <= 50 && !s.slowMotion && !s.kickAvailable
+    const tip = !notice && (approaching ? 'finishZone' : s.phase === 'ready' && s.tip !== 'guideAim' && s.tip)
+    message.text = (notice || tip) ? i18n.t(notice || tip) : ''
     message.scale.set(Math.min(1, (width - 32) / Math.max(1, message.getLocalBounds().width)))
     message.position.set(width / 2, height - 102)
     action.text = s.slowMotion ? i18n.t('slowMotion') + '  [' + i18n.t('space') + '] ' + i18n.t('skip')
       : s.kickAvailable ? '[' + i18n.t('space') + '] ' + i18n.t(s.tetherTaut ? 'kickNow' : 'kickWait') : ''
-    action.style.fill = s.tetherTaut || s.slowMotion ? gold : paper
-    action.position.set(width / 2, height - (notice ? 132 : 102))
+    action.style.fill = tip || s.tetherTaut || s.slowMotion ? gold : paper
+    action.position.set(width / 2, height - (notice || tip ? 132 : 102))
     action.scale.set(Math.min(1, (width - 32) / Math.max(1, action.getLocalBounds().width)))
     track(s, width, height, obstacles)
-    meter(s, width, playerX / scale, headY / scale, time)
+    const gauge = meter(s, width, playerX / scale, headY / scale, time)
+    if (s.tip === 'guideAim') {
+      const top = gauge ? gauge.y * scale - 72 * scale : headY
+      const bottom = headY + 140 * scale
+      field.style.setProperty('--light-x', (gauge ? gauge.x * scale : playerX) + 'px')
+      field.style.setProperty('--light-y', (top + bottom) / 2 + 'px')
+      field.style.setProperty('--light-w', (gauge ? 240 : 165) * scale + 'px')
+      field.style.setProperty('--light-h', (bottom - top) / 2 + 85 * scale + 'px')
+    }
   }
 }

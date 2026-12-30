@@ -169,14 +169,15 @@ export function createGameAudio() {
       startVoicePlayback(birdImpactBuffer, false, 0.48 + strength * 0.42, 1.06 - strength * 0.12)
       lastBirdImpact = now
     },
-    playEventSound({ kind, speed }) {
+    playEventSound({ kind, speed, grade }) {
       if (context.state !== 'running' || !volume.gain.value) return
       if (kind === 'victory') {
+        const duration = grade === 'perfect' ? 1.25 : grade === 'great' ? 1 : 0.72
         for (const [i, frequency] of [523, 659, 784, 1047, 1319, 1568].entries()) {
           const note = context.createOscillator()
           const gain = context.createGain()
           const start = context.currentTime + [0, 0.12, 0.24, 0.48, 0.94, 1.12][i]
-          const end = start + (i === 5 ? 0.68 : 0.35)
+          const end = start + duration * (i === 5 ? 0.68 : 0.35)
           note.type = 'triangle'
           note.frequency.value = frequency
           gain.gain.setValueAtTime(0, start)

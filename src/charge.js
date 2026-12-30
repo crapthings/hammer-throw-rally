@@ -15,3 +15,18 @@ export function chargePower(time) {
   }
   return MAX_CHARGE / 100
 }
+
+// Pose only: power is a ratio, and spin is the current yaw in radians.
+export function chargePose(power, spin, time, reduced = false) {
+  const effort = Math.min(1, power / 2)
+  const strain = Math.max(0, 2 * effort - 1)
+  const sway = reduced ? 0 : Math.sin(spin) * effort
+  const tremor = reduced ? 0 : Math.sin(time * 40) * strain ** 2
+  return {
+    squat: 0.038 + 0.023 * effort + 0.005 * sway + 0.003 * tremor,
+    lean: 0.19 + 0.09 * effort + 0.012 * tremor,
+    shift: -0.135 - 0.065 * effort + 0.022 * sway,
+    reach: 0.51 + 0.09 * effort,
+    handY: 0.56 + 0.055 * effort + 0.03 * sway,
+  }
+}

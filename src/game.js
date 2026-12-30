@@ -1,9 +1,11 @@
+import { PIT_LANDING } from './pit-climb.js'
+import { REVEAL, RESULTS } from './celebration.js'
+import { useSettings } from './settings-store.js'
 import { chargePower } from './charge.js'
 import { createObstacles, moveAircraft, moveBirds, sweep } from './obstacles.js'
-import { COURSE, TRAIL_SECONDS, PIT_CLIMB_SECONDS, PIT_ASCENT_START, RESCUE_CATCH_SECONDS, TRAMPOLINE_HEIGHT } from './course.js'
+import { COURSE, finishZone, TRAIL_SECONDS, PIT_CLIMB_SECONDS, PIT_ASCENT_START, RESCUE_CATCH_SECONDS, TRAMPOLINE_HEIGHT } from './course.js'
 
 const { start: TEE, hole: HOLE, length: LENGTH, radius: RADIUS } = COURSE
-const FINISH_SECONDS = 2.25
 const GROUND = 0
 const GRAVITY = 24
 const EDGE = 2.6
@@ -48,6 +50,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
   let frame
   let paused = false
   let finishTime = 0
+  let finish
   let status
   let previous
   let accumulator = 0
@@ -82,21 +85,52 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
       : { angle: Math.max(32, angle), power: Math.max(0.65, power) }
   }
 
+  let replayHintPending = false
+  let aimConfirmed
+  function rememberTip(tip) {
+    try {
+      useSettings.getState().markTip(tip)
+    } catch (error) {
+      console.warn('Could not save tutorial progress', error)
+    }
+  }
+
+  function skipGuide() {
+    rememberTip('guideAim')
+    replayHintPending = true
+    publish()
+  }
+
+  function currentTip() {
+    if (phase !== 'ready' && phase !== 'charging') return
+    const { seenTips } = useSettings.getState()
+    if (!strokes && !seenTips.guideAim) return 'guideAim'
+    if (x > HOLE && !seenTips.guideBack) return 'guideBack'
+    if (Math.abs(x - HOLE) <= 50 && !seenTips.guideNear) return 'guideNear'
+  }
+
   function publish() {
+    if (replayHintPending && (phase === 'running' || phase === 'recovering' || phase === 'ready')) {
+      replayHintPending = false
+      announce('guideReplay')
+      noticeTime = 6
+    }
     const shot = shotSettings()
     preview = phase === 'charging' ? forecast(x, shot.angle, shot.power, sweet, obstacles.trampolines) : null
-    status = { phase, resultsReady: finishTime >= FINISH_SECONDS, slowMotion: Boolean(planeReplay), score, notice, dragged, sweet, kickAvailable: canKick(), tetherTaut, power, angle, strokes, landing: preview?.landing, position: x, height: Math.max(0, -y - RADIUS), shotDistance: Math.abs(x - origin), distance: Math.ceil(Math.abs(HOLE - x)) }
+    status = { phase, finish, aimConfirmed, tip: currentTip(), revealed: finishTime >= REVEAL, resultsReady: finishTime >= RESULTS, slowMotion: Boolean(planeReplay), score, notice, dragged, sweet, kickAvailable: canKick(), tetherTaut, power, angle, strokes, landing: preview?.landing, position: x, height: Math.max(0, -y - RADIUS), shotDistance: Math.abs(x - origin), distance: Math.ceil(Math.abs(HOLE - x)) }
     onChange(status)
   }
 
   function skipFinish() {
-    if (phase !== 'holed' || finishTime >= FINISH_SECONDS) return
-    finishTime = FINISH_SECONDS
+    if (phase !== 'holed' || finishTime >= RESULTS) return
+    finishTime = RESULTS
     publish()
   }
 
   function reset() {
+    replayHintPending = false
     finishTime = 0
+    finish = null
     phase = 'ready'
     effects = []
     sounds = []
@@ -119,6 +153,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
     x = origin = TEE
     y = GROUND - RADIUS
     vx = vy = power = strokes = 0
+    aimConfirmed = false
     angle = 38
     trail = []
     trailClock = chargeTime = spin = spinRate = fallTime = launchTime = runTime = 0
@@ -131,13 +166,19 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
 
   function aim(event) {
     const { top, height } = canvas.getBoundingClientRect()
+    if (height <= 0) return
     angle = Math.round(clamp(72 - ((event.clientY - top) / height) * 68, 8, 72))
     publish()
   }
 
   function down(event) {
-    if (paused || event.button !== 0 || phase !== 'ready' || planeReplay) return
+    if (paused || event.isPrimary === false || event.button !== 0 || phase !== 'ready' || planeReplay) return
     event.preventDefault()
+    if (currentTip() === 'guideAim' && !aimConfirmed) {
+      aimConfirmed = true
+      aim(event)
+      return
+    }
     pointer = event.pointerId
     try {
       canvas.setPointerCapture(pointer)
@@ -153,7 +194,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
   }
 
   function move(event) {
-    if (paused) return
+    if (paused || event.isPrimary === false) return
     if (hitStop > 0) {
       bufferedAim = event.clientY
       return
@@ -167,6 +208,14 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
 
   function up(event) {
     if (phase !== 'charging' || pointer !== event.pointerId || (event.buttons & 1)) return
+    const tip = currentTip()
+    // Protect only the introductory throw. Short taps are useful near the cup.
+    if (tip === 'guideAim' && !sweet) {
+      cancel(event)
+      announce('guideRetry')
+      publish()
+      return
+    }
     aim(event)
     pointer = null
     const forced = flightDebug !== 'normal'
@@ -187,6 +236,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
     lastTrampoline = null
     const shot = shotSettings()
     const velocity = launchVelocity(x, shot.angle, shot.power, sweet)
+    replayHintPending = tip === 'guideAim'
     if (sweet) {
       effects.push({ kind: 'release', x, y, angle: Math.atan2(velocity.vy, velocity.vx) })
       sounds.push({ kind: 'sweetThrow' })
@@ -196,6 +246,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
     kickUsed = tetherTaut = false
     vx = velocity.vx
     vy = velocity.vy
+    if (tip) rememberTip(tip)
     strokes++
     trail = []
     trailClock = 0
@@ -222,12 +273,14 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
   }
 
   function cancel(event) {
-    if (phase !== 'charging' || (event.type === 'pointercancel' && event.pointerId !== pointer)) return
+    if (phase !== 'charging' || (event.pointerId != null && event.pointerId !== pointer)) return
     const captured = pointer
     pointer = null
     if (canvas.hasPointerCapture(captured)) canvas.releasePointerCapture(captured)
-    announce('chargeCancelled')
-    power = 0
+    notice = ''
+    noticeTime = 0
+    sweet = false
+    power = chargeTime = spin = spinRate = 0
     phase = 'ready'
     publish()
   }
@@ -255,10 +308,20 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
   function advance(dt) {
     moveAmbient(dt)
     if (phase === 'holed') {
-      if (finishTime < FINISH_SECONDS) {
-        finishTime = Math.min(FINISH_SECONDS, finishTime + dt)
-        if (finishTime === FINISH_SECONDS) publish()
+      if (finishTime >= RESULTS) return
+      const before = finishTime
+      finishTime = Math.min(RESULTS, finishTime + dt)
+      const crossed = time => before < time && finishTime >= time
+      if (crossed(REVEAL)) {
+        sounds.push({ kind: 'victory', grade: finish.grade })
+        effects.push({ kind: 'confetti', grade: finish.grade, x: HOLE, y: -0.3 })
+        publish()
       }
+      if (finish.grade !== 'good') {
+        if (crossed(1.16)) effects.push({ kind: 'firework', side: -1 })
+        if (crossed(1.62)) effects.push({ kind: 'firework', side: 1 })
+      }
+      if (finishTime === RESULTS) publish()
       return
     }
     obstacles.rescues.forEach((rescue) => {
@@ -269,14 +332,16 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
       }
     })
     if (phase === 'charging') {
-      chargeTime += dt
+      // Keep spinning, but hold the first sweet spot until the learner releases.
+      const guiding = status.tip === 'guideAim'
+      if (!(guiding && sweet)) chargeTime += dt
       power = chargePower(chargeTime)
       spinRate = 2 + 12 * power + 4 * Math.min(chargeTime, 2.5)
       spin += dt * spinRate
-      const insideWindow = power >= 0.72 && Math.cos(spin) >= Math.cos(0.66)
+      const insideWindow = (guiding && sweet) || (power >= 0.72 && Math.cos(spin) >= Math.cos(0.66))
       if (insideWindow && !sweet) sounds.push({ kind: 'sweetCue' })
       sweet = insideWindow
-      const fallRate = power > 1 ? 0.015 + 0.04 * (power - 1) ** 2 : 0
+      const fallRate = !guiding && power > 1 ? 0.015 + 0.04 * (power - 1) ** 2 : 0
       if (flightDebug === 'normal' && fallRate > 0 && Math.random() < 1 - Math.exp(-fallRate * dt)) fall()
       publish()
     }
@@ -301,6 +366,9 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
       const previousRecoveryTime = recoveryTime
       recoveryTime += dt
       if (previousRecoveryTime < PIT_ASCENT_START && recoveryTime >= PIT_ASCENT_START) sounds.push({ kind: 'climb' })
+      if (previousRecoveryTime < PIT_LANDING && recoveryTime >= PIT_LANDING) {
+        effects.push({ kind: 'landing', x: pitReturn.left - 0.96, speed: 6 })
+      }
       if (recoveryTime >= PIT_CLIMB_SECONDS) {
         pitReturn = null
         phase = 'ready'
@@ -463,7 +531,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
           sounds.push({ kind: 'pit' })
           const left = enteredPit.x - enteredPit.width / 2
           rocketTime = 0
-          pitReturn = { x, left, depth: y + RADIUS }
+          pitReturn = { x, left, width: enteredPit.width, depth: y + RADIUS }
           x = left - 2.5
           y = floor
           enteredPit = null
@@ -476,13 +544,19 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
         publish()
         return
       }
-      const overHole = Math.abs(x - HOLE) <= 0.6 || (oldX - HOLE) * (x - HOLE) < 0
-      if (y >= floor && overHole && Math.abs(vx) < 10.5 && vy < 18) {
+      const settled = vy >= 0 && vy <= 4.5 && Math.abs(vx) * Math.exp(-2.5 * dt) < 0.9
+      const zone = y >= floor && finishZone(oldX, x, vx, vy, settled)
+      if (zone) {
+        finish = { ...zone, from: x }
+        score += zone.bonus
+        vx = vy = 0
         phase = 'holed'
         notice = ''
         planeReplay = null
-        sounds.push({ kind: 'victory' })
-        effects.push({ kind: 'confetti', x: HOLE, y: -0.3 })
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          finishTime = RESULTS
+          sounds.push({ kind: 'victory', grade: zone.grade })
+        }
         x = HOLE
         y = GROUND + 0.2
       } else if (y >= floor && vy >= 0) {
@@ -500,7 +574,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
         } else {
           vy = 0
           vx *= Math.exp(-2.5 * dt)
-          if (Math.abs(vx) < 0.9) {
+          if (settled) {
             phase = dragged ? 'recovering' : 'running'
             recoveryTime = 0
             runTime = 0
@@ -592,15 +666,21 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
     publish()
   }
 
-  const listeners = { pointerdown: down, pointermove: move }
-  const windowListeners = { pointerup: up, mouseup: mouseRelease, pointercancel: cancel, blur: cancel, keydown: flightAction }
+  // Capture loss only changes event routing. A mouse release still reaches window.
+  function lostCapture(event) {
+    if (event.pointerType !== 'mouse' || currentTip() === 'guideAim') cancel(event)
+  }
+  const listeners = { pointerdown: down, pointermove: move, lostpointercapture: lostCapture }
+  const windowListeners = { pointerup: up, mouseup: mouseRelease, pointercancel: cancel, keydown: flightAction }
+  // A capturing blur listener would also cancel when a button loses focus.
+  window.addEventListener('blur', cancel)
   Object.entries(windowListeners).forEach(([name, handler]) => window.addEventListener(name, handler, true))
   Object.entries(listeners).forEach(([name, handler]) => canvas.addEventListener(name, handler))
   reset()
   render(0)
   frame = requestAnimationFrame(tick)
   return {
-    reset, skipFinish,
+    reset, skipFinish, skipGuide,
     get finished() { return phase === 'holed' },
     setPaused(value) {
       if (paused === value) return
@@ -622,6 +702,7 @@ export function mountGame(canvas, onChange, draw, onCoin = () => {}, onThrow = (
     },
     destroy() {
       cancelAnimationFrame(frame)
+      window.removeEventListener('blur', cancel)
       Object.entries(windowListeners).forEach(([name, handler]) => window.removeEventListener(name, handler, true))
       Object.entries(listeners).forEach(([name, handler]) => canvas.removeEventListener(name, handler))
     },

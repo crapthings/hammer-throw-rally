@@ -1,3 +1,7 @@
+import { chargePose } from './charge.js'
+import { runApproach, runCycle } from './run-cycle.js'
+import { climbLimb, pitPose } from './pit-climb.js'
+import { celebrationPose, RESULTS } from './celebration.js'
 import { createHud } from './hud.js'
 import { createCourseModels, createPit, createTrampoline } from './course-models.js'
 import { createHammer } from './hammer.js'
@@ -8,7 +12,7 @@ import { createCameraHandoff, followDeadzone, horizontalCameraEdges, shotHalfWid
 import { createParticles } from './particles.js'
 import { createHeldChain } from './held-chain.js'
 import { createRagdoll, initRagdollPhysics } from './ragdoll.js'
-import { COURSE, TRAIL_SECONDS, RUN_STEP_SECONDS, PIT_CLIMB_SECONDS, PIT_ASCENT_START } from './course.js'
+import { COURSE, FINISH_ZONES, TRAIL_SECONDS, PIT_CLIMB_SECONDS, PIT_ASCENT_START } from './course.js'
 import { createRiverbank } from './riverbank.js'
 import { Application } from 'pixi.js'
 import { Container3D, CubeGeometry, DirectionalLight, Material3D, Mesh3D, SphereGeometry, TorusGeometry, View3D } from '@pixi/3d'
@@ -35,7 +39,7 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
   const view = new View3D({ autoResize: true, environment: { skyColor: palette.paper, groundColor: palette.sky } })
   app.stage.addChild(view)
   const particles = createParticles(app.stage)
-  const drawHud = createHud(app.stage)
+  const drawHud = createHud(app.stage, canvas.parentElement)
   view.camera.mode = 'orthographic'
   const sun = new DirectionalLight({ intensity: 2.5 })
   sun.position.set(-12, 20, 16)
@@ -66,7 +70,14 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
   const drawCoins = courseModels.coinRenderer(view.root)
 
   const { hole, start, length } = COURSE
-  const cup = 0.6
+  const [centerZone, inner, outer] = FINISH_ZONES
+  const cup = centerZone.radius
+  for (const side of [-1, 1]) {
+    for (const [from, to, color] of [[cup, inner.radius, 0x36ad83], [inner.radius, outer.radius, 0x87d69b]]) {
+      mesh(color, hole + side * (from + to) / 2, 0.006, 0, to - from, 0.012, 6)
+      mesh(palette.paper, hole + side * to, 0.018, 0, 0.075, 0.015, 6)
+    }
+  }
   mesh(palette.peach, hole, -0.1, -1.75, cup * 2, 0.2, 2.5)
   mesh(palette.peach, hole, -0.1, 1.75, cup * 2, 0.2, 2.5)
   mesh(palette.ink, hole, -0.045, 0, cup * 2, 0.05, 1)
@@ -89,6 +100,20 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
 
   const raisedArms = [player.free, throwingHand].map(hand => ({
     hand, arm: mesh(palette.peach, 0, 0, 0, 0.17, 1, 0.18),
+  }))
+
+  // A shared local frame keeps the arms and thighs aligned throughout the spin.
+  const windupRig = new Container3D()
+  view.root.addChild(windupRig)
+  function windupLink(color, thickness, depth) {
+    const link = mesh(color, 0, 0, 0, thickness, 1, depth)
+    windupRig.addChild(link)
+    return link
+  }
+  const windupLinks = [-1, 1].map(side => ({
+    side, sleeve: windupLink(palette.paper, 0.19, 0.22),
+    arm: windupLink(palette.peach, 0.15, 0.18),
+    thigh: windupLink(palette.deepBlue, 0.20, 0.26),
   }))
 
   const hairSpikes = Array.from({ length: 5 }, (_, i) => {
@@ -131,6 +156,7 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     ['hips', 'kneeB', palette.deepBlue], ['kneeB', 'footB', palette.deepBlue],
   ].map(([a, b, color]) => ({ a, b, object: mesh(color, 0, 0, 0, 0.16, 1, 0.20) }))
   let ragdoll
+  const shoeAngles = new Map()
   let ragdollTime = 0
   let flinchTime = 0
   let cameraLift = 0
@@ -140,6 +166,7 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   let replayFocus
   let replayWeight = 0
+  let finishCameraStart
   let cameraCenter
   const cameraHandoff = createCameraHandoff()
   let previousVerticalSpeed
@@ -229,6 +256,8 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     const height = Math.max(1, canvas.clientHeight)
     if (app.screen.width !== width || app.screen.height !== height) app.renderer.resize(width, height)
     const finished = phase === 'holed'
+    const celebration = finished ? celebrationPose(reduced.matches ? RESULTS : finishTime, status.finish.grade) : null
+    if (!finished) finishCameraStart = undefined
     const throwing = phase === 'flying'
     const charging = phase === 'charging'
     const fallen = phase === 'fallen'
@@ -256,56 +285,50 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     const progress = Math.min(1, runTime / 1.05)
     const reframe = running ? ease((progress - 0.5) / 0.48)
       : recovering || pitRecovery ? ease(recoveryTime / 0.85)
-      : finished ? ease(finishTime / 0.55) : 1
+      : finished ? celebration.zoom : 1
     // Keep the shot's framing through flight, including bounces past the flag.
     // Only hand off to the next throwing direction while collecting the ball.
     const normal = Math.min(24, width / height * 6.5)
     const previousSize = shotHalfWidth(normal, origin, hole, reach)
     const nextSize = shotHalfWidth(normal, base, hole, reach)
-    const size = previousSize + (nextSize - previousSize) * reframe
+    const closeUp = Math.max(3.2, width / height * (4.5 + (celebration?.reframe ?? 0) * 0.6))
+    const size = previousSize + ((finished ? closeUp : nextSize) - previousSize) * reframe
     view.camera.orthographicSize = size
     const runDirection = origin <= hole ? 1 : -1
     if (!running) runEntryX = undefined
     else if (runEntryX === undefined) {
       runCameraStart = cameraCenter ?? x
       const entry = runCameraStart - runDirection * (size + 0.6)
-      runEntryX = runDirection > 0 ? Math.min(entry, stanceX) : Math.max(entry, stanceX)
+      const takeoff = origin - runDirection * reach
+      runEntryX = runDirection > 0 ? Math.max(entry, takeoff) : Math.min(entry, takeoff)
     }
-    let pivotX = running ? runEntryX + (stanceX - runEntryX) * progress : stanceX
-    let stride = running ? Math.sin(runTime * Math.PI / RUN_STEP_SECONDS) * Math.sin(progress * Math.PI) : 0
-    let pivotY = Math.abs(stride) * 0.13
+    const approach = running && runApproach(runEntryX, stanceX, progress)
+    let pivotX = running ? approach.x : stanceX
+    const climb = pitRecovery ? pitPose(pitReturn, stanceX, recoveryTime, reduced.matches) : null
+    const run = running ? runCycle(runTime, approach.weight)
+      : climb ? runCycle(recoveryTime, climb.stepWeight)
+      : finished ? runCycle(finishTime, Math.sin(celebration.arrival * Math.PI)) : null
+    let pivotY = run?.bob ?? 0
     let cheer = 0
     if (finished) {
-      const arrival = reduced.matches ? 1 : ease((finishTime - 0.14) / 0.92)
-      pivotX = hole - 1.55 - (1 - arrival) * (size + 2)
-      stride = Math.sin(finishTime * 22) * Math.sin(arrival * Math.PI)
-      const jump = reduced.matches ? 0 : Math.max(0, 1 - ((finishTime - 1.28) / 0.32) ** 2)
-      pivotY = 0.14 * Math.abs(stride) + 0.84 * jump
-      cheer = reduced.matches ? 1 : ease((finishTime - 0.85) / 0.22)
+      pivotX = hole - 1.55 - (1 - celebration.arrival) * (size + 2)
+      pivotY = celebration.height + run.bob
+      cheer = celebration.cheer
     }
-    let climbing = false
-    if (pitRecovery && pitReturn) {
-      const climbTime = recoveryTime * 1.65 / PIT_CLIMB_SECONDS
-      const wallX = pitReturn.left + 0.52
-      const approach = ease((climbTime - 0.15) / 0.30)
-      const rise = ease((recoveryTime - PIT_ASCENT_START) / (0.60 * PIT_CLIMB_SECONDS / 1.65))
-      const pullOver = ease((climbTime - 0.91) / 0.28)
-      const walk = ease((climbTime - 1.19) / 0.46)
-      pivotX = pitReturn.x + (wallX - pitReturn.x) * approach - 1.03 * pullOver
-      pivotX += (stanceX - pivotX) * walk
-      pivotY = -pitReturn.depth * (1 - rise)
-      climbing = climbTime >= 0.37 && climbTime < 1.19
-      stride = Math.sin(climbTime * 20) * Math.sin(Math.PI * ease(climbTime / 1.65))
-      if (climbing) pivotY += Math.abs(stride) * 0.18
+    const climbing = climb?.grip > 0 && !climb.startled
+    if (climb) {
+      pivotX = climb.x
+      pivotY = climb.y + run.bob
     }
-    const yaw = charging ? spin : 0
+    const turnBack = climb?.turn ?? 0
+    const yaw = charging ? spin : Math.PI * (turnBack < 0.5 ? -turnBack : 1 - turnBack)
     const wobble = recovering && recoveryTime > 0.75 && recoveryTime < 1.22
       ? Math.sin((recoveryTime - 0.75) * 24) * (1.22 - recoveryTime) * 0.82
       : 0
     const getUp = ease((fallTime - 1.02) / 0.43)
     const tumble = Math.min(fallTime * 8, Math.PI / 2) * (1 - getUp)
     if (fallen) pivotY = 0.44 * Math.sin(tumble)
-    const roll = recovering ? wobble - direction * 0.38 * Math.max(0, 1 - Math.abs(recoveryTime - 2.24) / 0.45) : fallen ? direction * tumble : 0
+    const roll = recovering ? wobble : fallen ? direction * tumble : 0
     flinchTime = carried ? Math.max(0, flinchTime - dt) : 0
     if (carried && (!ragdoll || launchTime < ragdollTime)) {
       ragdoll?.destroy()
@@ -353,25 +376,30 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
         }]
       }))
     }
-    const segmentAngle = (lower, upper) => Math.atan2(lower.x - upper.x, upper.y - lower.y)
-    limbs.forEach(({ a, b, object }) => {
-      object.visible = carried
-      if (!nodes) return
-      const start = nodes[a]
-      const end = nodes[b]
-      object.position.set((start.x + end.x) / 2, (start.y + end.y) / 2, 0)
+    function placeSegment(object, start, end, z) {
+      object.visible = true
+      object.position.set((start.x + end.x) / 2, (start.y + end.y) / 2, z)
       object.scale.y = Math.hypot(start.x - end.x, start.y - end.y) + 0.12
       object.rotation.set(0, 0, segmentAngle(start, end))
-    })
+    }
+    const segmentAngle = (lower, upper) => Math.atan2(lower.x - upper.x, upper.y - lower.y)
+    for (const { a, b, object } of limbs) {
+      if (nodes) placeSegment(object, nodes[a], nodes[b], 0)
+      else object.visible = false
+    }
     const breathing = idle ? 0.045 * (1 + Math.sin(time * 4)) : 0
     const blinking = idle && time % 3.4 > 3.27
-    const picking = recovering ? Math.max(0, 1 - Math.abs(recoveryTime - 2.24) / 0.45) : 0
+    const picking = recovering ? ease(1 - Math.abs(recoveryTime - 2.24) / 0.45) : 0
     const dusting = recovering && recoveryTime > 1.15 && recoveryTime < 1.9
     if (recovering && [1.32, 1.62, 1.84].some((beat) => recoveryTime - dt < beat && recoveryTime >= beat)) {
       particles.burst('dust', pivotX, -0.75, 2)
     }
-    const squat = charging ? 0.08 + power * 0.12 + Math.sin(spin * 2) * 0.06 : picking * 0.5
-    const facing = pitRecovery ? -1 : running ? runDirection : direction
+    const windup = charging ? chargePose(power, spin, time, reduced.matches) : null
+    const gather = windup ? ease(power / 0.14) : 0
+    const squat = windup ? windup.squat : picking * 0.15
+    // Turn toward the next throw during the deceleration, not on the ready frame.
+    const facing = pitRecovery && turnBack < 0.5 ? -1
+      : running && progress < 0.96 ? runDirection : direction
     const footBeat = charging ? Math.floor(spin / Math.PI) : 0
     if (footBeat > lastFootBeat && power > 0.4) {
       particles.groundEffect({ kind: 'scuff', x: pivotX + (footBeat % 2 ? 0.12 : -0.12) })
@@ -379,8 +407,9 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     lastFootBeat = footBeat
     const dizzy = (fallen && fallTime >= 0.18 && fallTime < 1.17) || (recovering && recoveryTime < 0.94)
     const flinch = flinchTime > 0 || dusting || (fallen && fallTime >= 1.17)
-    player.animate({ time, blinking, charging, spin, spinRate, carried, fallen, running,
-      direction: facing, dizzy, flinch, climbing, launchTime, cheer })
+    player.animate({ time, blinking, charging, power, spin, spinRate, carried, fallen, running,
+      direction: facing, dizzy, flinch, startled: climb?.startled, climbing, launchTime, cheer })
+    const armRaise = cheer
     parts.forEach((part, index) => {
       const leg = part === player.left || part === player.right
       if (nodes) {
@@ -392,38 +421,138 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
         part.object.rotation.set(0, 0, tilt)
         return
       }
-      const armSwing = idle && part === throwingHand ? Math.sin(time * 4) * 0.075 : part === player.free ? -stride * 0.20 : 0
-      const legSwing = part === player.left ? stride : part === player.right ? -stride : 0
-      const handReach = part === throwingHand ? picking * 0.46 + (dusting ? Math.sin(recoveryTime * 32) * 0.24 : 0) : 0
-      const raise = part === throwingHand || part === player.free ? cheer : 0
-      const px = (part.x * (1 + 0.6 * raise) + armSwing + handReach + legSwing * 0.53) * facing
-      const py = part.y + (1.48 - part.y) * raise - (!leg ? squat + breathing : 0) + Math.max(0, legSwing) * 0.24
-        + (climbing && part === throwingHand ? 0.63 + stride * 0.16 : 0)
+      const armSwing = idle && part === throwingHand ? Math.sin(time * 4) * 0.075 : 0
+      const handReach = part === throwingHand ? picking * 0.34 + (dusting ? Math.sin(recoveryTime * 32) * 0.24 : 0) : 0
+      const raise = part === throwingHand || part === player.free ? armRaise : 0
+      const px = (part.x * (1 + 0.6 * raise) + armSwing + handReach) * facing
+      const py = part.y + (1.48 - part.y) * raise - (!leg ? squat + breathing : 0)
+        - (part === throwingHand ? picking * 0.09 : 0)
       const pz = part.z
-      const rx = px * Math.cos(roll) - py * Math.sin(roll)
-      const ry = px * Math.sin(roll) + py * Math.cos(roll)
-      part.object.visible = !finished || finishTime > 0.14
+      // Bend from the hips while both shoes stay planted.
+      const tilt = roll - (leg ? 0 : facing * (windup ? windup.lean : picking * 0.33))
+      const hip = leg ? 0 : windup ? 0.38 : 0.38 * picking
+      const shift = !leg && windup ? facing * windup.shift : 0
+      const rx = px * Math.cos(tilt) - (py - hip) * Math.sin(tilt) + shift
+      const ry = hip + px * Math.sin(tilt) + (py - hip) * Math.cos(tilt)
+      part.object.visible = !finished || celebration.arrival > 0
       part.object.position.set(
         pivotX + rx * Math.cos(yaw) + pz * Math.sin(yaw),
         pivotY + ry,
         pz * Math.cos(yaw) - rx * Math.sin(yaw),
       )
-      part.object.rotation.set(0, yaw, roll - legSwing * 0.6)
+      part.object.rotation.set(0, yaw, tilt)
+      if (run && run.weight > 0) {
+        const pos = part.object.position
+        if (leg) {
+          const foot = part === player.left ? run.left : run.right
+          pos.set(pivotX + facing * foot.x, pivotY + foot.y - run.bob, (part === player.left ? -1 : 1) * 0.13 * run.weight)
+          part.object.rotation.z = facing * foot.angle
+        } else if (part === throwingHand || part === player.free) {
+          const side = part === throwingHand ? 1 : -1
+          pos.x -= facing * side * (0.16 * run.weight + 0.24 * run.swing)
+          pos.y += 0.09 * run.weight
+        } else {
+          pos.x += facing * 0.10 * run.weight * part.y
+          part.object.rotation.z -= facing * 0.09 * run.weight
+        }
+      }
+      if (climb?.parts) {
+        const target = climb.parts[part.anchor]
+        const pos = part.object.position
+        const reaching = recoveryTime < PIT_ASCENT_START && (part === throwingHand || part === player.free)
+        const blend = reaching && part === player.free ? ease((recoveryTime - 0.48) / 0.27) : climb.grip
+        const reachArc = reaching ? 0.74 * Math.sin(Math.PI * blend) : 0
+        pos.x += (target.x - pos.x) * blend
+        pos.y += (target.y - pos.y) * blend + reachArc
+        part.object.rotation.z += (target.angle - part.object.rotation.z) * climb.grip
+        // Stagger the front faces of the shoe, sleeves and fists as they overlap.
+        // Keep the face in front when the player flops onto the ledge.
+        if (part === player.right) pos.z += 0.13 * climb.grip
+        if (part === throwingHand) pos.z += 0.34 * climb.grip
+        if (part === player.free) pos.z += 0.22 * climb.grip
+        if (part === player.head) pos.z += 0.35 * climb.grip
+      }
       if (recovering && recoverPose) {
         const t = Math.max(0, Math.min(1, (recoveryTime - 0.25) / 0.85))
         const blend = t * t * (3 - 2 * t)
         const pose = recoverPose[index]
         const target = part.object.position
         target.set(pose.x + (target.x - pose.x) * blend, pose.y + (target.y - pose.y) * blend, pose.z + (target.z - pose.z) * blend)
-        part.object.rotation.z = pose.rotation * (1 - blend) + roll * blend
+        part.object.rotation.z = pose.rotation * (1 - blend) + tilt * blend
       }
     })
+    function placeArm(link, a, b) {
+      link.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+      link.scale.set(link.scale.x, link.scale.x, Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) + 0.08)
+      link.lookAt({
+        x: pivotX + b.x * Math.cos(yaw) + b.z * Math.sin(yaw),
+        y: pivotY + b.y,
+        z: b.z * Math.cos(yaw) - b.x * Math.sin(yaw),
+      })
+    }
+    windupRig.visible = charging
+    if (windup) {
+      windupRig.position.set(pivotX, pivotY, 0)
+      windupRig.rotation.y = yaw
+      // The jersey faces local +Z. Keep both fists centered on the tilted torso.
+      const midline = windup.shift + (windup.handY - 0.38) * Math.tan(windup.lean)
+      for (const { side, sleeve, arm, thigh } of windupLinks) {
+        const wrist = side > 0 ? throwingHand : player.free
+        const z = wrist.z + (windup.reach + side * 0.025 - wrist.z) * gather
+        const fist = {
+          x: facing * (wrist.x + (midline + side * 0.105 - wrist.x) * gather), z,
+          y: wrist.y + (windup.handY - side * 0.023 - wrist.y) * gather,
+        }
+        wrist.object.position.set(
+          pivotX + fist.x * Math.cos(yaw) + z * Math.sin(yaw),
+          pivotY + fist.y,
+          z * Math.cos(yaw) - fist.x * Math.sin(yaw),
+        )
+        wrist.object.rotation.z = 0
+        const shoulder = { x: facing * (midline + side * 0.41), y: 0.72 - squat - side * 0.08, z: 0.10 }
+        const elbow = { x: shoulder.x + facing * side * 0.04, y: fist.y - 0.055, z: 0.17 + 0.18 * gather }
+        placeArm(sleeve, shoulder, elbow)
+        placeArm(arm, elbow, fist)
+        const knee = { x: facing * (side * 0.216 + 0.07), y: 0.31 }
+        const hip = { x: facing * (windup.shift + side * 0.17), y: 0.44 - squat }
+        placeSegment(thigh, hip, knee, side * 0.04)
+      }
+    }
+    const body = player.chest.object
+    if (!climb?.parts) shoeAngles.clear()
+    if (climb?.parts) {
+      for (const { anchor, joint, object } of [player.left, player.right, throwingHand, player.free]) {
+        const pos = object.position
+        const chain = climbLimb(anchor, body.position, body.rotation.z, { x: pos.x, y: pos.y, support: climb.parts[anchor].support })
+        pos.set(chain.end.x, chain.end.y, pos.z)
+        const upper = limbs.find(limb => limb.b === joint)
+        const lower = limbs.find(limb => limb.a === joint)
+        const isLeg = object === player.left.object || object === player.right.object
+        // The joint caps overlap by design. Keep the sleeve behind the forearm.
+        placeSegment(upper.object, chain.root, chain.joint, pos.z - (isLeg ? 0.10 : 0.145))
+        // The shoe mesh already includes a shin reaching 0.215 m above the ankle.
+        if (isLeg) {
+          const shin = segmentAngle(chain.end, chain.joint)
+          const angle = Math.max(-1.25, Math.min(1.25, shin))
+          const last = shoeAngles.get(anchor) ?? object.rotation.z
+          const turn = Math.max(-12 * dt, Math.min(12 * dt, angle - last))
+          shoeAngles.set(anchor, last + turn)
+          object.rotation.z += (last + turn - object.rotation.z) * climb.grip
+          if (pos.x < pitReturn.left + 0.19) {
+            const sole = 0.221 * Math.cos(object.rotation.z) + 0.19 * Math.abs(Math.sin(object.rotation.z))
+            pos.y = Math.max(pos.y, sole)
+          }
+        } else {
+          placeSegment(lower.object, chain.joint, chain.end, pos.z - 0.105)
+        }
+      }
+    }
     for (const { hand, arm } of raisedArms) {
-      arm.visible = cheer > 0
+      arm.visible = armRaise > 0
       if (!arm.visible) continue
       const wrist = hand.object.position
       const shoulderX = pivotX + Math.sign(hand.x) * 0.42
-      const shoulderY = pivotY + 0.77
+      const shoulderY = body.position.y + 0.10
       arm.position.set((wrist.x + shoulderX) / 2, (wrist.y + shoulderY) / 2, wrist.z)
       arm.scale.y = Math.hypot(wrist.x - shoulderX, wrist.y - shoulderY)
       arm.rotation.z = Math.atan2(shoulderX - wrist.x, wrist.y - shoulderY)
@@ -504,13 +633,17 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     }
     const grip = throwingHand.object.position
     const hand = { x: grip.x, y: grip.y, z: grip.z }
+    if (windup) {
+      const other = player.free.object.position
+      for (const axis of ['x', 'y', 'z']) hand[axis] += (other[axis] - grip[axis]) * gather / 2
+    }
     if (idle || charging) {
       if (!heldChain || heldOrigin !== x) {
         heldChain = createHeldChain(hand, { x, y: ballHeight }, links.length)
         if (obstacles === emptyCourse) heldChain.advance(hand, yaw, direction, 0, 0.35, { x, y: ballHeight, z: 0 })
       }
       heldOrigin = x
-      heldChain.advance(hand, yaw, direction, charging ? spinRate : 0, dt, idle ? { x, y: ballHeight, z: 0 } : null)
+      heldChain.advance(hand, yaw - facing * gather * Math.PI / 2, direction, charging ? spinRate : 0, dt, idle ? { x, y: ballHeight, z: 0 } : null)
     } else {
       heldChain = null
     }
@@ -568,8 +701,10 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
         const desiredFrame = recoveryFrame + (playerFrame - recoveryFrame) * finish
         cameraCenter += (desiredFrame - cameraCenter) * Math.max(finish, 1 - Math.exp(-8 * followDt))
       } else if (finished) {
-        const frame = hole + size * (width >= 760 ? 0.36 : -0.12)
-        cameraCenter += (frame - cameraCenter) * (reduced.matches || status.resultsReady ? 1 : 1 - Math.exp(-5 * followDt))
+        finishCameraStart ??= cameraCenter
+        const finalOffset = width >= 560 && width >= height ? size * 0.40 : -0.78
+        const frame = hole - 0.6 + (finalOffset + 0.6) * celebration.reframe
+        cameraCenter = finishCameraStart + (frame - finishCameraStart) * celebration.zoom
       } else {
         cameraCenter = playerFrame
       }
@@ -634,7 +769,7 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     const thump = reduced.matches ? 0 : 0.086 * landingPulse ** 2 * Math.sin(landingPulse * Math.PI * 3)
     const center = followCenter + (replayCenter - followCenter) * replayWeight - direction * recoil
       + (impactCamera?.direction ?? 0) * impactStrength * (0.24 * kick + 0.038 * vibration)
-    const shakeY = thump + impactStrength * (0.03 * kick + 0.032 * vibration)
+    const shakeY = (celebration?.shake ?? 0) + thump + impactStrength * (0.03 * kick + 0.032 * vibration)
     const pixelsPerMeter = width / (2 * size)
     const openingCenter = clampCenter(start - reach + horizontalCameraEdges(size).left)
     const groundLine = height / 2 + 3.4 * pixelsPerMeter * 0.993
@@ -682,10 +817,11 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     })
     const boosted = throwing && rocketTime > 0
     drawRocket(boosted, ballPose, vx, vy, ambientTime)
-    const sink = finished ? ease(finishTime / 0.24) : 0
-    const shotPose = finished ? { x: hole, y: COURSE.radius - 0.43 * sink, z: 0 } : ballPose
+    const sink = celebration?.sink ?? 0
+    const finishX = finished ? hole + (status.finish.from - hole) * (1 - celebration.roll) : hole
+    const shotPose = finished ? { x: finishX, y: COURSE.radius - 0.43 * sink, z: 0 } : ballPose
     hammer.draw({ pose: shotPose, charging, throwing, boosted, sweet: status?.sweet, power, spin, vx, vy, launchTime,
-      time: ambientTime, visible: sink < 1, sink })
+      time: ambientTime, visible: sink < 1, sink, finished })
     if (chain.visible) {
       const loose = (throwing && !carried) || running || (recovering && recoveryTime < 2.2)
       const swing = Math.sin(launchTime * 17)
@@ -695,7 +831,7 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
         z: 0.32 * Math.sin(launchTime * 12),
       } : fallen ? { x: bx - direction * 1.4, y: 0.05, z: 0.1 } : hand
       if (recovering || pitRecovery) {
-        const grab = pitRecovery ? ease((recoveryTime - (PIT_CLIMB_SECONDS - 0.25)) / 0.25)
+        const grab = pitRecovery ? ease((recoveryTime - (PIT_CLIMB_SECONDS - 0.12)) / 0.12)
           : ease((recoveryTime - 2.2) / 0.45)
         anchor = {
           x: anchor.x + (hand.x - anchor.x) * grab,
@@ -755,7 +891,12 @@ export async function createScene(canvas, onBodyImpact = () => {}) {
     })
     effects.forEach((effect) => {
       if (effect.kind === 'confetti') {
-        if (!reduced.matches) particles.confetti(effect)
+        if (!reduced.matches) particles.confetti(effect, size)
+      } else if (effect.kind === 'firework') {
+        if (!reduced.matches) {
+          const skyX = center + effect.side * size * 0.64
+          particles.firework(skyX, -3.4 - verticalRoom * 0.21, status.finish.grade, effect.side)
+        }
       } else if (effect.kind === 'release') particles.release(effect)
       else if (effect.kind === 'landing' || effect.kind === 'skid') particles.groundEffect(effect)
       else if (effect.kind === 'score') particles.showScore(effect)

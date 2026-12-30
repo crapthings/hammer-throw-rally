@@ -23,10 +23,30 @@ function Trophy() {
   )
 }
 
+function TotalScore({ score, bonus }) {
+  const [display, setDisplay] = useState(score - bonus)
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setDisplay(score)
+      return
+    }
+    const start = performance.now()
+    let frame
+    function count(now) {
+      const remaining = Math.max(0, 1 - Math.max(0, now - start) / 800)
+      setDisplay(score - Math.ceil(bonus * remaining ** 3))
+      if (remaining > 0) frame = requestAnimationFrame(count)
+    }
+    frame = requestAnimationFrame(count)
+    return () => cancelAnimationFrame(frame)
+  }, [bonus, score])
+  return <><span aria-hidden="true">{display}</span><span className="sr-only">{score}</span></>
+}
+
 export function Finish({ status, onSkip, onRestart, onMenu }) {
   const { t } = useTranslation()
   const [previous] = useState(loadRecords)
-  const { strokes, score, resultsReady } = status
+  const { strokes, score, resultsReady, finish: { grade, bonus } } = status
   const bestThrows = Math.min(previous?.strokes ?? strokes, strokes)
   const bestScore = Math.max(previous?.score ?? score, score)
   const primary = useRef(null)
@@ -42,9 +62,14 @@ export function Finish({ status, onSkip, onRestart, onMenu }) {
   }, [resultsReady])
 
   if (!resultsReady) return (
-    <div className="finish-intro">
-      <h2>{t('victory')}</h2>
-      <button className="reset" ref={primary} onClick={onSkip}>{t('skip')} ▸</button>
+    <div className="finish-intro" data-grade={grade}>
+      {status.revealed && (
+        <div className="finish-banner">
+          <h2>{t(grade)}</h2>
+          <span>+{bonus}</span>
+        </div>
+      )}
+      <button className="reset" ref={primary} onClick={onSkip}>{t('guideSkip')} ▸</button>
     </div>
   )
 
@@ -52,16 +77,19 @@ export function Finish({ status, onSkip, onRestart, onMenu }) {
     <div className="victory">
       <section className="scorecard" aria-labelledby="finish-title">
         <header>{t('stage')} · {COURSE.hole - COURSE.start} m</header>
-        <h2 id="finish-title"><Trophy />{t('victory')}</h2>
+        <h2 id="finish-title"><Trophy />{t(grade)}</h2>
         <div className="finish-stats">
           {[[t('throws'), strokes, bestThrows, previous && strokes < previous.strokes],
-            [t('score'), score, bestScore, previous && score > previous.score]].map(([label, value, best, improved]) => (
+            [t('score'), <TotalScore score={score} bonus={bonus} />, bestScore, previous && score > previous.score]].map(([label, value, best, improved]) => (
             <div key={label}>
               <span>{label}</span>
               <strong>{value}</strong>
               <small className={improved ? 'record' : ''}>{improved ? t('newRecord') : t('best', { value: best })}</small>
             </div>
           ))}
+        </div>
+        <div className="finish-bonus">
+          <span>{t('accuracyBonus')}</span><strong>+{bonus}</strong>
         </div>
         <footer>
           <button className="reset" onClick={onMenu}>{t('mainMenu')}</button>

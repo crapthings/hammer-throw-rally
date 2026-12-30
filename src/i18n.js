@@ -19,6 +19,13 @@ function updateDocument(language) {
 
 updateDocument(i18n.language)
 i18n.on('languageChanged', updateDocument)
-useSettings.subscribe((state, previous) => {
+const unsubscribe = useSettings.subscribe((state, previous) => {
   if (state.language !== previous.language) void i18n.changeLanguage(state.language)
 })
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    unsubscribe()
+    i18n.off('languageChanged', updateDocument)
+  })
+}

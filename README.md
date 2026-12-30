@@ -4,7 +4,7 @@
 
 Throw the hammer. Sometimes it throws you.
 
-How many throws will it take you to sink a hammer in a hole **1,200 meters** down a riverside course? Skim the track for coins, bounce off trampolines, or aim high to catch a rocket. If you sail past the flag, the camera turns with you so you can line up a softer return throw.
+How many throws will it take you to land your hammer on the green **1,200 meters** down a riverside course? Skim the track for coins, bounce off trampolines, or aim high to catch a rocket. If you sail past the flag, the camera turns with you so you can line up a softer return throw.
 
 [![Sixteen moments from Hammer Throw Rally, including a lightning charge, an airborne athlete, a rocket boost, a midair rescue, and a finish-line celebration](promo/hammer-throw-4x4.png)](https://crapthings.github.io/hammer-throw-rally/)
 
@@ -20,7 +20,7 @@ How many throws will it take you to sink a hammer in a hole **1,200 meters** dow
 
 **Listen for the chime.** Release on cue for a faster throw. Below 150% power, good timing also makes it less likely that the hammer will pull you along. At 150% and above, be ready to kick.
 
-The dotted arc predicts your first landing. Leave room for the bounce and roll, especially near the flag. Your fewest throws and highest score are saved separately in this browser.
+The dotted arc predicts your first landing. Leave room for the bounce and roll, especially near the flag. Stop within 4 m of the flag for **Good (+200)**, within 2 m for **Great (+500)**, or sink the hammer for **Perfect (+1,000)**. Only the best applicable bonus counts. Your fewest throws and highest score are saved separately in this browser.
 
 Choose English or Simplified Chinese in **Settings**, where you can also adjust music and sound effects.
 

@@ -65,13 +65,38 @@ function Logo({ chinese }) {
   )
 }
 
-const tips = ['controlsHelp', 'courseHelp', 'overloadHelp', 'timingHelp', 'routeHelp', 'trampolineHelp', 'carryHelp', 'kickHelp']
+function HowToPlay() {
+  const { t } = useTranslation()
+  return (
+    <div className="play-help">
+      <p className="play-goal"><span aria-hidden="true">⚑</span>{t('courseHelp')}</p>
+      <dl>
+        {['Aim', 'Charge', 'Throw', 'Kick', 'Pause'].map(action => (
+          <div key={action}>
+            <dt>{t('input' + action)}</dt>
+            <dd>{t('help' + action)}</dd>
+          </div>
+        ))}
+      </dl>
+      <details>
+        <summary>{t('moreTips')}</summary>
+        <ul>{['timingHelp', 'overloadHelp', 'carryHelp', 'routeHelp', 'trampolineHelp', 'finishHelp'].map(key =>
+          <li key={key}>{t(key)}</li>)}</ul>
+      </details>
+      <p className="play-replay">{t('guideReplay')}</p>
+    </div>
+  )
+}
+
 
 function Settings() {
   const { t } = useTranslation()
-  const { language, setLanguage, volume, setVolume } = useSettings()
+  const { language, setLanguage, volume, setVolume, seenTips, resetTips } = useSettings()
   return (
     <div className="settings-panel">
+      <button type="button" className="reset" disabled={!Object.keys(seenTips).length} onClick={resetTips}>
+        {t(Object.keys(seenTips).length ? 'guideReset' : 'guideEnabled')}
+      </button>
       <div className="language-row">
         <span id="language-label">{t('language')}</span>
         <div className="language-toggle" role="group" aria-labelledby="language-label">
@@ -152,7 +177,7 @@ export function TitleMenu({ onStart }) {
           <button type="button" aria-label={t('close')} onClick={() => dialog.current.close()}>×</button>
         </header>
         {panel === 'settings' && <Settings />}
-        {panel === 'help' && <ol>{tips.map(key => <li key={key}>{t(key)}</li>)}</ol>}
+        {panel === 'help' && <HowToPlay />}
       </dialog>
     </div>
   )

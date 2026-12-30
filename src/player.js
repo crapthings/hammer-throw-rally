@@ -18,8 +18,8 @@ export function createPlayer(root, model, mesh, palette) {
     [red, 0.025, -0.155, 0, 0.16, 0.05, 0.35],
     [paper, 0.025, -0.202, 0, 0.33, 0.038, 0.35],
   ]
-  const left = part('footA', 'kneeA', -0.216, 0.22, 0, leg)
-  const right = part('footB', 'kneeB', 0.216, 0.22, 0, leg)
+  const left = part('footA', 'kneeA', -0.216, 0.221, 0, leg)
+  const right = part('footB', 'kneeB', 0.216, 0.221, 0, leg)
   const chest = part('chest', 'hips', 0, 0.644, 0, [
     [deepBlue, 0, -0.215, 0, 0.73, 0.18, 0.44],
     [paper, 0, 0.045, 0, 0.74, 0.47, 0.48],
@@ -62,21 +62,28 @@ export function createPlayer(root, model, mesh, palette) {
     [peach, 0, 0, 0, 0.275, 0.22, 0.29],
     [red, -0.098, 0, 0, 0.065, 0.23, 0.30],
   ])
-  const free = part('freeHand', 'freeElbow', -0.415, 0.54, 0.13, [
+  // Separate the fist face (z = 0.285) from the jersey hem (z = 0.245).
+  const free = part('freeHand', 'freeElbow', -0.415, 0.54, 0.17, [
     [peach, 0, 0, 0, 0.20, 0.20, 0.23],
   ])
 
   // Mirror the silhouette without flipping the jersey number or mesh normals.
   let facing = 1
-  function animate({ time, blinking, charging, spin = 0, spinRate = 0, carried, fallen, running, direction, dizzy, flinch, climbing, launchTime, cheer }) {
+  function animate({ time, blinking, charging, power, spin = 0, spinRate = 0, carried, fallen, running, direction, dizzy, flinch, startled, climbing, launchTime, cheer }) {
     if (direction !== facing) {
       for (const part of [head, grip, left, right]) {
         for (const piece of part.object.children) piece.position.x *= -1
       }
       facing = direction
     }
-    const alarm = (carried || fallen) && !dizzy && !flinch
-    const wince = flinch || climbing
+    // Move the knee blocks over the toes while the soles stay on the ground.
+    for (const foot of [left, right]) {
+      const knee = foot.object.children[0]
+      knee.position.x = charging ? direction * (0.055 + 0.025 * power) : 0
+      knee.rotation.z = charging ? -direction * 0.26 : 0
+    }
+    const alarm = (startled || carried || fallen) && !dizzy && !flinch
+    const wince = flinch || climbing || (charging && power >= 1.5)
     eyes.forEach((eye, i) => {
       const side = i ? 1 : -1
       whites[i].visible = alarm
@@ -92,7 +99,7 @@ export function createPlayer(root, model, mesh, palette) {
     const gasp = alarm ? Math.sin(launchTime * 17) : 0
     mouth.scale.set(alarm ? 0.15 + 0.035 * gasp : wince ? 0.22 : 0.15,
       alarm ? 0.17 - 0.02 * gasp : dizzy ? 0.04 : 0.058, 0.04)
-    sweat.visible = alarm || climbing || (charging && spinRate > 25)
+    sweat.visible = alarm || climbing || (charging && power > 1)
     sweat.position.y = 0.035 - 0.16 * ((time * 2.8) % 1)
     sweat.rotation.z = -direction * 0.20
     if (cheer > 0.5) {
